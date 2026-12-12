@@ -38,8 +38,8 @@
 
 ### 方式一：直接下载（推荐）
 前往本仓库的 **[Releases](../../releases)** 页面下载最新版本：
-- **`pukeygoddess-pet-win-x64.exe`**（轻量版，约 11 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
-- **`pukeygoddess-pet-win-x64-standalone.zip`**（独立免环境版）：解压双击即可运行，无需单独安装 .NET 运行时。
+- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 83 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 11 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 方式二：从源码编译运行
 
@@ -52,8 +52,8 @@ dotnet run --project src/FxePet/FxePet.csproj
 # 打包轻量单文件 exe（依赖本机 .NET 10 Desktop Runtime）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -p:DebugType=None -o dist
 
-# 打包独立免环境单文件 exe（无需目标机器安装 .NET）
-dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o dist-standalone
+# 打包独立免环境压缩单文件 exe（约 83 MB，无需目标机器安装 .NET）
+dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o dist-standalone
 ```
 
 ---
