@@ -3,7 +3,7 @@ name: Build and Release
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
+    tags: [ 'v*', 'mac-v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   build:
+    if: "!startsWith(github.ref, 'refs/tags/mac-v')"
     runs-on: windows-latest
 
     steps:
@@ -100,3 +101,42 @@ jobs:
           files: |
             publish/pukeygoddess-pet-win-x64.exe
             publish/pukeygoddess-pet-win-x64-standalone.exe
+
+  build-macos:
+    if: "!startsWith(github.ref, 'refs/tags/v')"
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run macOS regression checks
+        working-directory: macOS
+        run: |
+          mkdir -p dist
+          swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift TrackChecks.swift -o dist/checks
+          ./dist/checks
+
+      - name: Build macOS app bundle
+        run: ./macOS/build.sh
+
+      - name: Package macOS ZIP
+        if: startsWith(github.ref, 'refs/tags/mac-v') || github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p publish/macos
+          ditto -c -k --sequesterRsrc --keepParent macOS/dist/PukeyGoddessPet.app publish/macos/PukeyGoddessPet-macOS-arm64.zip
+
+      - name: Upload macOS Build Artifacts
+        if: startsWith(github.ref, 'refs/tags/mac-v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pukeygoddess-pet-macos-arm64
+          path: publish/macos/PukeyGoddessPet-macOS-arm64.zip
+
+      - name: Create macOS GitHub Release
+        if: startsWith(github.ref, 'refs/tags/mac-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Mac 版（Apple Silicon）
+          make_latest: false
+          files: publish/macos/PukeyGoddessPet-macOS-arm64.zip

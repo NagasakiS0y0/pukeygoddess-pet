@@ -2,6 +2,17 @@
 
 本项目所有版本的显著变更都会记录在此文件中。
 
+## [mac-v1.3.0] - 2026-12-13
+
+### 新增平台：macOS（Apple Silicon）
+- **原生 Swift / AppKit 移植（v1.3.0）**：支持 macOS 13 及以上 Apple Silicon 设备，复用 `src/FxePet/Assets/` 透明序列帧与事件图集。
+- **跨应用与跨显示器爬行**：实时计算桌面可见窗口边界，支持前台应用跟随、Dock 栏贴边、跨应用跳转及随机/手动跨显示器移动。
+- **物理互动与共饮系统**：支持窗口晃动掉落晕眩、拖拽吸附与空中下落、定时讨酒共饮（1/2/3 阶段、始终开心选项与本地日期杯数重置）。
+- **音频律动与可选 BPM 踩点**：基础音频律动无需录制权限；开启「检测 BPM 并同步踩点」后通过 ScreenCaptureKit 本机分析系统音频节拍。
+- **构建与打包**：提供 [macOS/build.sh](./macOS/build.sh) 一键构建签名 `.app`、回归测试 [TrackChecks.swift](./macOS/TrackChecks.swift) 与 [package-dmg.py](./macOS/package-dmg.py) 拖拽安装 `.dmg` 打包脚本。
+
+---
+
 ## [v1.3.0] - 2026-12-13
 
 ### 新增功能
