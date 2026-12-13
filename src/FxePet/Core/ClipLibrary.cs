@@ -15,6 +15,8 @@ public sealed class ClipMetadata
     public int FrameCount { get; set; }
     public int[] DurationsMs { get; set; } = Array.Empty<int>();
     public double HeightRatioToStanding { get; set; } = 1.0;
+    public int BeatsPerCycle { get; set; } = 1;
+    public int AccentFrameIndex { get; set; } = 0;
 
     public double AspectRatio => FrameHeight > 0 ? (double)FrameWidth / FrameHeight : 1.0;
 }
@@ -23,11 +25,28 @@ public sealed class LoadedClip
 {
     public ClipMetadata Meta { get; }
     public BitmapSource[] Frames { get; }
+    private readonly double[] _cumNormEnd;
+    private readonly double _accentNormStart;
 
     public LoadedClip(ClipMetadata meta, BitmapSource[] frames)
     {
         Meta = meta;
         Frames = frames;
+
+        int n = Math.Max(1, frames.Length);
+        _cumNormEnd = new double[n];
+        double totalMs = 0;
+        for (int i = 0; i < n; i++)
+        {
+            int ms = (meta.DurationsMs.Length > i && meta.DurationsMs[i] > 0) ? meta.DurationsMs[i] : 80;
+            totalMs += ms;
+            _cumNormEnd[i] = totalMs;
+        }
+        for (int i = 0; i < n; i++)
+            _cumNormEnd[i] /= Math.Max(1.0, totalMs);
+
+        int accentIdx = Math.Clamp(meta.AccentFrameIndex, 0, n - 1);
+        _accentNormStart = accentIdx == 0 ? 0.0 : _cumNormEnd[accentIdx - 1];
     }
 
     public double GetFrameDurationSec(int frameIndex)
@@ -35,6 +54,28 @@ public sealed class LoadedClip
         if (Meta.DurationsMs.Length == 0) return 0.08;
         int ms = Meta.DurationsMs[Math.Clamp(frameIndex, 0, Meta.DurationsMs.Length - 1)];
         return Math.Max(0.03, ms / 1000.0);
+    }
+
+    /// <summary>
+    /// Maps a continuous beat clock (integer values = exact downbeats) to the matching animation frame,
+    /// aligning AccentFrameIndex directly with downbeats while preserving relative frame timing weights.
+    /// </summary>
+    public int SampleFrameAtBeat(double totalBeats)
+    {
+        int n = Frames.Length;
+        if (n <= 1) return 0;
+
+        int beatsPerCycle = Math.Max(1, Meta.BeatsPerCycle);
+        double cyclePos = (totalBeats / beatsPerCycle) % 1.0;
+        if (cyclePos < 0) cyclePos += 1.0;
+
+        double normTime = (cyclePos + _accentNormStart) % 1.0;
+        for (int i = 0; i < n; i++)
+        {
+            if (normTime < _cumNormEnd[i])
+                return i;
+        }
+        return n - 1;
     }
 }
 

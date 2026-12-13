@@ -7,6 +7,7 @@ namespace FxePet.Core;
 public sealed class AppSettings
 {
     public double PetHeightPx { get; set; } = 72.0;
+    public double CrawlBottomCropPercent { get; set; } = 0.0;
     public double CrawlSpeedPxPerSec { get; set; } = 135.0;
     public bool ClickThrough { get; set; } = false;
     public bool HideOnFullscreen { get; set; } = true;
@@ -17,6 +18,7 @@ public sealed class AppSettings
 
     // New event settings
     public bool MusicDanceEnabled { get; set; } = true;
+    public bool BpmSyncEnabled { get; set; } = true;
     public bool ThirstyEventEnabled { get; set; } = true;
     public double ThirstyMinMinutes { get; set; } = 3.0;
     public double ThirstyMaxMinutes { get; set; } = 6.0;
@@ -99,8 +101,9 @@ public sealed class AppSettings
 
     public void ClampValues()
     {
-        PetHeightPx = Math.Clamp(PetHeightPx, 40.0, 160.0);
-        CrawlSpeedPxPerSec = Math.Clamp(CrawlSpeedPxPerSec, 40.0, 360.0);
+        PetHeightPx = Math.Clamp(PetHeightPx, 28.0, 260.0);
+        CrawlBottomCropPercent = Math.Clamp(CrawlBottomCropPercent, 0.0, 60.0);
+        CrawlSpeedPxPerSec = Math.Clamp(CrawlSpeedPxPerSec, 20.0, 600.0);
         ThirstyMinMinutes = Math.Clamp(ThirstyMinMinutes, 0.5, 30.0);
         ThirstyMaxMinutes = Math.Clamp(ThirstyMaxMinutes, ThirstyMinMinutes, 60.0);
         if (TodayDrinkCount < 0) TodayDrinkCount = 0;

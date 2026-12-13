@@ -87,7 +87,19 @@ public sealed class PetCanvas : FrameworkElement
         double sy = _snapshot.SquashY;
         dc.PushTransform(new ScaleTransform(sx, sy, 0, 0));
 
-        dc.DrawImage(frame, new Rect(-w * 0.5, -h, w, h));
+        double cropRatio = Math.Clamp(_snapshot.BottomCropRatio, 0.0, 0.60);
+        if (cropRatio > 0.001 && _snapshot.ActiveClipId == null)
+        {
+            // Clip off the bottom portion while preserving full head scale and keeping the cut edge flush at y = 0
+            double visH = h * (1.0 - cropRatio);
+            dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, -visH, w, visH)));
+            dc.DrawImage(frame, new Rect(-w * 0.5, -visH, w, h));
+            dc.Pop(); // Clip
+        }
+        else
+        {
+            dc.DrawImage(frame, new Rect(-w * 0.5, -h, w, h));
+        }
 
         dc.Pop(); // Scale
         dc.Pop(); // Rotate

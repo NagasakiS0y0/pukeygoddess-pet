@@ -10,6 +10,7 @@ public partial class App : System.Windows.Application
     private Mutex? _singleInstanceMutex;
     private AppSettings? _settings;
     private AudioActivityDetector? _audioDetector;
+    private BeatSyncEngine? _beatSyncEngine;
     private ClipLibrary? _clipLibrary;
     private PetController? _controller;
     private PetWindow? _petWindow;
@@ -35,8 +36,9 @@ public partial class App : System.Windows.Application
         _settings = AppSettings.Load();
         var scanner = new DesktopWindowScanner();
         _audioDetector = new AudioActivityDetector();
+        _beatSyncEngine = new BeatSyncEngine();
         _clipLibrary = new ClipLibrary();
-        _controller = new PetController(scanner, _audioDetector, _clipLibrary, _settings);
+        _controller = new PetController(scanner, _audioDetector, _beatSyncEngine, _clipLibrary, _settings);
         _controller.StateChanged += () => Dispatcher.BeginInvoke(ApplyLiveSettings);
 
         _trayManager = new TrayManager(
@@ -89,6 +91,7 @@ public partial class App : System.Windows.Application
 
         _settingsWindow = new SettingsWindow(
             _settings,
+            () => _controller.LatestBeatSnapshot,
             ApplyLiveSettings,
             () => _controller.ScheduleNextThirsty());
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
@@ -101,6 +104,7 @@ public partial class App : System.Windows.Application
         _settingsWindow?.Close();
         _petWindow?.Close();
         _trayManager?.Dispose();
+        _beatSyncEngine?.Dispose();
         _audioDetector?.Dispose();
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();

@@ -24,6 +24,7 @@ public sealed class PetRenderSnapshot
     public double AnchorY { get; init; }
     public double RenderWidth { get; init; }
     public double RenderHeight { get; init; }
+    public double BottomCropRatio { get; init; }
     public double RotationDeg { get; init; }
     public bool FlipHorizontal { get; init; }
     public double SquashX { get; init; } = 1.0;
@@ -43,6 +44,7 @@ public sealed class PetController
 
     private readonly DesktopWindowScanner _scanner;
     private readonly AudioActivityDetector _audioDetector;
+    private readonly BeatSyncEngine _beatSyncEngine;
     private readonly ClipLibrary _clipLibrary;
     private readonly WindowMotionTracker _motionTracker = new();
     private readonly AppSettings _settings;
@@ -122,19 +124,23 @@ public sealed class PetController
     public PetState State { get; private set; } = PetState.Crawling;
     public bool IsManuallyHidden => _manualHidden;
     public bool IsMusicDetected => _isMusicPlaying;
+    public BeatSnapshot LatestBeatSnapshot { get; private set; }
 
     public double CrawlHeight => _settings.PetHeightPx;
+    public double VisibleCrawlHeight => _settings.PetHeightPx * (1.0 - _settings.CrawlBottomCropPercent / 100.0);
     public double CrawlWidth => _settings.PetHeightPx * CrawlSpriteAspectRatio;
     public double EventStandingHeight => _settings.PetHeightPx * EventStandingHeightMultiplier;
 
     public PetController(
         DesktopWindowScanner scanner,
         AudioActivityDetector audioDetector,
+        BeatSyncEngine beatSyncEngine,
         ClipLibrary clipLibrary,
         AppSettings settings)
     {
         _scanner = scanner;
         _audioDetector = audioDetector;
+        _beatSyncEngine = beatSyncEngine;
         _clipLibrary = clipLibrary;
         _settings = settings;
         _activeMonitor = _scanner.GetPrimaryMonitor();
@@ -323,13 +329,16 @@ public sealed class PetController
             RefreshDesktopGeometry();
         }
 
-        // Poll system audio playback (~5 Hz internally throttled)
+        // Poll system audio playback & live BPM/Beat-Phase lock
         if (_settings.MusicDanceEnabled && State != PetState.Closing)
         {
-            _isMusicPlaying = _audioDetector.Poll(_elapsedSec);
+            LatestBeatSnapshot = _beatSyncEngine.GetSnapshot();
+            bool peakActive = _audioDetector.Poll(_elapsedSec);
+            _isMusicPlaying = LatestBeatSnapshot.IsAudioActive || peakActive;
         }
         else
         {
+            LatestBeatSnapshot = default;
             _isMusicPlaying = false;
         }
 
@@ -434,12 +443,17 @@ public sealed class PetController
             flipH = false; // Event animations always play in their authentic authored orientation
         }
 
+        double bottomCropRatio = (_activeClipId == null && State == PetState.Crawling)
+            ? Math.Clamp(_settings.CrawlBottomCropPercent / 100.0, 0.0, 0.60)
+            : 0.0;
+
         return new PetRenderSnapshot
         {
             AnchorX = _anchorX,
             AnchorY = _anchorY,
             RenderWidth = renderW,
             RenderHeight = renderH,
+            BottomCropRatio = bottomCropRatio,
             RotationDeg = _visualRotationDeg,
             FlipHorizontal = flipH,
             SquashX = _squashX,
@@ -460,6 +474,15 @@ public sealed class PetController
         if (clip == null || clip.Frames.Length == 0)
         {
             OnActiveClipCompleted();
+            return;
+        }
+
+        // When dancing to music with BPM sync enabled & locked, drive frames directly from the PLL beat phase!
+        if (State == PetState.MusicDancing &&
+            _settings.BpmSyncEnabled &&
+            LatestBeatSnapshot.IsBeatLocked)
+        {
+            _clipFrameIndex = clip.SampleFrameAtBeat(LatestBeatSnapshot.TotalBeats);
             return;
         }
 
@@ -682,8 +705,8 @@ public sealed class PetController
         var windows = _scanner.ScanVisibleWindowsOnMonitor(_activeMonitor);
         _motionTracker.Update(windows, _elapsedSec);
 
-        // Gap threshold = slightly larger than crawl height so she never squeezes into tiny slits
-        double gapThreshold = CrawlHeight * 1.12;
+        // Gap threshold = slightly larger than visible crawl height so she never squeezes into tiny slits
+        double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
         return ContourBuilder.Build(workArea, windows, gapThreshold);
     }
 
@@ -842,7 +865,7 @@ public sealed class PetController
                 if (isConcave)
                 {
                     double distToCorner = _direction > 0 ? (seg.Length - localDist) : localDist;
-                    double cornerMargin = Math.Min(CrawlHeight * 0.44, Math.Min(seg.Length, nextSeg.Length) * 0.38);
+                    double cornerMargin = Math.Min(VisibleCrawlHeight * 0.44, Math.Min(seg.Length, nextSeg.Length) * 0.38);
 
                     if (distToCorner <= cornerMargin)
                     {

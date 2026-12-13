@@ -1,26 +1,66 @@
 using FxePet.Core;
+using FxePet.Native;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace FxePet.UI;
 
 public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
+    private readonly Func<BeatSnapshot> _getBeatSnapshot;
     private readonly Action _onSettingsChanged;
     private readonly Action _onThirstyIntervalChanged;
+    private readonly DispatcherTimer _bpmRefreshTimer;
     private bool _initializing = true;
 
     public SettingsWindow(
         AppSettings settings,
+        Func<BeatSnapshot> getBeatSnapshot,
         Action onSettingsChanged,
         Action onThirstyIntervalChanged)
     {
         InitializeComponent();
         _settings = settings;
+        _getBeatSnapshot = getBeatSnapshot;
         _onSettingsChanged = onSettingsChanged;
         _onThirstyIntervalChanged = onThirstyIntervalChanged;
         SyncControlsFromSettings();
+
+        _bpmRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _bpmRefreshTimer.Tick += (_, _) => UpdateLiveBpmText();
+        _bpmRefreshTimer.Start();
+        Closed += (_, _) => _bpmRefreshTimer.Stop();
+        UpdateLiveBpmText();
     }
+
+    private void UpdateLiveBpmText()
+    {
+        if (!_settings.MusicDanceEnabled)
+        {
+            LiveBpmText.Text = "音乐律动已关闭";
+            return;
+        }
+
+        var snap = _getBeatSnapshot();
+        if (!snap.IsAudioActive)
+        {
+            LiveBpmText.Text = "等待音乐播放...";
+        }
+        else if (snap.IsBeatLocked)
+        {
+            string bpmStr = Math.Abs(snap.RawBpm - snap.EffectiveBpm) > 1.0
+                ? $"{snap.RawBpm:0} BPM → {snap.EffectiveBpm:0} BPM（已锁拍）"
+                : $"{snap.RawBpm:0} BPM（已锁拍）";
+            LiveBpmText.Text = bpmStr;
+        }
+        else
+        {
+            LiveBpmText.Text = $"分析节拍中... ({snap.Confidence:P0})";
+        }
+    }
+
+    private static string FormatCropLabel(double pct) => $"{(int)Math.Round(pct)}%";
 
     public void SyncControlsFromSettings()
     {
@@ -29,6 +69,9 @@ public partial class SettingsWindow : Window
 
         HeightSlider.Value = _settings.PetHeightPx;
         HeightValueText.Text = $"{(int)_settings.PetHeightPx} px";
+
+        CropSlider.Value = _settings.CrawlBottomCropPercent;
+        CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
 
         SpeedSlider.Value = _settings.CrawlSpeedPxPerSec;
         SpeedValueText.Text = $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
@@ -41,6 +84,7 @@ public partial class SettingsWindow : Window
         DrinkCountText.Text = $"今日已共饮：{_settings.TodayDrinkCount} 杯（当前 {currentStage} 阶段）";
 
         MusicDanceCheck.IsChecked = _settings.MusicDanceEnabled;
+        BpmSyncCheck.IsChecked = _settings.BpmSyncEnabled;
         ThirstyEventCheck.IsChecked = _settings.ThirstyEventEnabled;
         ClickThroughCheck.IsChecked = _settings.ClickThrough;
         RandomTurnCheck.IsChecked = _settings.RandomTurnaround;
@@ -55,6 +99,15 @@ public partial class SettingsWindow : Window
         if (_initializing) return;
         _settings.PetHeightPx = HeightSlider.Value;
         HeightValueText.Text = $"{(int)_settings.PetHeightPx} px";
+        _settings.Save();
+        _onSettingsChanged();
+    }
+
+    private void OnCropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        _settings.CrawlBottomCropPercent = CropSlider.Value;
+        CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
         _settings.Save();
         _onSettingsChanged();
     }
@@ -95,6 +148,7 @@ public partial class SettingsWindow : Window
         bool prevThirsty = _settings.ThirstyEventEnabled;
 
         _settings.MusicDanceEnabled = MusicDanceCheck.IsChecked == true;
+        _settings.BpmSyncEnabled = BpmSyncCheck.IsChecked == true;
         _settings.ThirstyEventEnabled = ThirstyEventCheck.IsChecked == true;
         _settings.ClickThrough = ClickThroughCheck.IsChecked == true;
         _settings.RandomTurnaround = RandomTurnCheck.IsChecked == true;
@@ -117,10 +171,12 @@ public partial class SettingsWindow : Window
     private void OnResetClick(object sender, RoutedEventArgs e)
     {
         _settings.PetHeightPx = 72.0;
+        _settings.CrawlBottomCropPercent = 0.0;
         _settings.CrawlSpeedPxPerSec = 135.0;
         _settings.ThirstyMinMinutes = 3.0;
         _settings.ThirstyMaxMinutes = 6.0;
         _settings.MusicDanceEnabled = true;
+        _settings.BpmSyncEnabled = true;
         _settings.ThirstyEventEnabled = true;
         _settings.ClickThrough = false;
         _settings.RandomTurnaround = true;
