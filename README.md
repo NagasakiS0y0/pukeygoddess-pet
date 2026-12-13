@@ -44,7 +44,7 @@
   - **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
   - **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 - **macOS（Apple Silicon，macOS 13+）**：
-  - **`PukeyGoddessPet-1.3.0-macOS-arm64.dmg`**（`mac-v1.3.0`）：打开后将 `PukeyGoddessPet` 拖入「应用程序」文件夹运行（使用临时签名，首次启动可能需要在系统设置中允许运行；BPM 踩点需在「设置 → 互动」中单独开启并授权系统录音）。
+  - **`PukeyGoddessPet-1.4.1-macOS-arm64.dmg`**（或 Releases 中最新的 `mac-v*`）：打开后将 `PukeyGoddessPet` 拖入「应用程序」文件夹运行（使用临时签名，首次启动可能需要在系统设置中允许运行；BPM 踩点需在「设置 → 互动」中单独开启并授权系统录音）。支持直播模式透明采集窗、亮度调节（`30%~140%`）与软件内手动检查更新。
 
 ### 方式二：从源码编译运行
 
@@ -127,7 +127,9 @@ macOS/
 ├── Seam.swift               # 屏幕接缝与边缘辅助计算
 ├── Music.swift              # 系统音频活跃度与 ScreenCaptureKit BPM 检测
 ├── Playback.swift           # 节拍相位追踪与音律同步
-├── Preferences.swift        # 设置面板与登录自启管理
+├── Preferences.swift        # 设置面板（亮度、直播模式、检查更新）与登录自启
+├── Live.swift               # 直播模式透明采集镜像窗（PukeyGoddessPet Live）
+├── Updater.swift            # 手动检查 GitHub Releases 更新（免 API 限流）
 ├── TrackChecks.swift        # 几何、晃动与 BPM 回归测试
 ├── build.sh                 # Swift 编译、资源打包与临时签名脚本
 └── package-dmg.py           # 拖拽安装 DMG 打包与验证脚本

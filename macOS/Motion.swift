@@ -27,15 +27,19 @@ extension PetApp {
     func rebuild(_ area:CGRect, _ items:[(Int,CGRect)]) {
         let current=Dictionary(uniqueKeysWithValues:items)
         guard current != windows || area != previousArea || previousHeight != crawlHeight else { return }
+        var built=Outline.build(area,items,crawlHeight)
+        if built.isEmpty && items.count>1 { built=Outline.build(area,[items[0]],crawlHeight) }
+        let isFallback=built.isEmpty || items.isEmpty
+        applyRebuilt(area, current: current, builtPaths: isFallback ? [] : built, isFallback: isFallback)
+    }
+    func applyRebuilt(_ area:CGRect, current:[Int:CGRect], builtPaths:[Outline], isFallback:Bool) {
         let old=windows
         let resting=["crawl","dance","thirsty","toast","result","dizzy"].contains(mode)
         var point=route?.sample(travel).0 ?? window.frame.midPoint
         let id=route?.sample(travel).1.id ?? 0
         windows=current; previousArea=area; previousHeight=crawlHeight
-        paths=Outline.build(area,items,crawlHeight)
-        if paths.isEmpty && items.count>1 { paths=Outline.build(area,[items[0]],crawlHeight) }
-        fallback=paths.isEmpty || items.isEmpty
-        if fallback { paths=[] }
+        paths=builtPaths
+        fallback=isFallback
         guard resting else { return }
         if id != 0, let rect=old[id] {
             guard let new=current[id] else { startFall(); return }
@@ -127,7 +131,7 @@ extension PetApp {
         if y<=ground {
             mode="dizzy"; busyUntil=lastTime+1.65
             locate(window.frame.midPoint,limit:.infinity,floor:true)
-            window.setFrame(CGRect(x:x-old.width/2,y:ground,width:old.width,height:old.height*1.38).keptInside(area),display:true)
+            setWindowFrame(CGRect(x:x-old.width/2,y:ground,width:old.width,height:old.height*1.38).keptInside(area))
         }
     }
 }
@@ -192,7 +196,7 @@ extension PetApp {
         let f=t*t*(3-2*t)
         let x=hopStart.x+(p.x-hopStart.x)*f
         let y=hopStart.y+(p.y-hopStart.y)*f+sin(.pi*t)*min(75,crawlHeight)
-        window.setFrame(CGRect(x:x-crawlWidth/2,y:y-crawlHeight/2,width:crawlWidth,height:crawlHeight).keptInside(surfaces[0]),display:true)
+        setWindowFrame(CGRect(x:x-crawlWidth/2,y:y-crawlHeight/2,width:crawlWidth,height:crawlHeight).keptInside(surfaces[0]))
         if t>=1 { attachNear(p,maxDistance:.infinity) }
     }
 }

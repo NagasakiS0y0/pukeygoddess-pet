@@ -52,21 +52,32 @@ final class Music: NSObject, SCStreamOutput, SCStreamDelegate {
     private var started=0.0, retries=0
     private var connected=false
     private var listening=false, wantsBeat=false, gate=PlaybackGate()
-    private var lastPoll=0.0, lastBuffer=0.0
+    private var lastPoll=0.0, lastBuffer=0.0, pollingPlayback=false
     private var issue=""
     func check(_ now:Double) {
         guard listening else { return }
         if connected && now-lastBuffer<1 { return }
-        if now-lastPoll<0.2 { return }
+        if now-lastPoll<0.2 || pollingPlayback { return }
         lastPoll=now
-        gate.update(Playback.running(),at:now)
-        active=gate.playing; stamp=now; bpm=0
-        let state=active ? "正在律动":"等待播放"
-        message=issue.isEmpty ? "基础模式 · "+state : issue+" · "+state
-        if connected && now-max(lastBuffer,started)>5 {
-            if retries<2 && CGPreflightScreenCaptureAccess() {
-                retries+=1; startStream()
-            } else { fallback("音频中断，使用基础模式") }
+        pollingPlayback=true
+        let token=generation
+        queue.async { [weak self] in
+            let running=Playback.running()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pollingPlayback=false
+                guard self.listening, self.generation==token else { return }
+                if self.connected && now-self.lastBuffer<1 { return }
+                self.gate.update(running,at:now)
+                self.active=self.gate.playing; self.stamp=now; self.bpm=0
+                let state=self.active ? "正在律动":"等待播放"
+                self.message=self.issue.isEmpty ? "基础模式 · "+state : self.issue+" · "+state
+                if self.connected && now-max(self.lastBuffer,self.started)>5 {
+                    if self.retries<2 && CGPreflightScreenCaptureAccess() {
+                        self.retries+=1; self.startStream()
+                    } else { self.fallback("音频中断，使用基础模式") }
+                }
+            }
         }
     }
     private func fallback(_ reason:String) {
