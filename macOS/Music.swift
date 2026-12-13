@@ -40,8 +40,8 @@ struct Pulse {
         }
         if lag>0 {
             let target=6000/Double(lag)
-            if abs(target-bpm)>6 { bpm=target; phase=0 }
-            else { bpm+=0.2*(target-bpm); phase+=0.25*(phase.rounded()-phase) }
+            if abs(target-bpm)>6 { bpm=target }
+            else { bpm+=0.2*(target-bpm); phase+=0.15*(phase.rounded()-phase) }
         }
     }
 }
@@ -53,6 +53,7 @@ final class Music: NSObject, SCStreamOutput, SCStreamDelegate {
     private var connected=false
     private var listening=false, wantsBeat=false, gate=PlaybackGate()
     private var lastPoll=0.0, lastBuffer=0.0, pollingPlayback=false
+    private var lastPush=0.0, lastPublishedActive=false, lastPublishedBPM=0.0
     private var issue=""
     func check(_ now:Double) {
         guard listening else { return }
@@ -157,11 +158,14 @@ final class Music: NSObject, SCStreamOutput, SCStreamDelegate {
         } catch { return }
         let pulse=analyzer.pulse
         let playing=pulse.active, rate=pulse.bpm, clock=pulse.phase
+        let now=ProcessInfo.processInfo.systemUptime
+        guard playing != lastPublishedActive || abs(rate-lastPublishedBPM)>0.8 || now-lastPush>=0.08 else { return }
+        lastPush=now; lastPublishedActive=playing; lastPublishedBPM=rate
         DispatchQueue.main.async {
             guard self.stream === stream else { return }
             self.active=playing; self.bpm=rate; self.phase=clock
-            self.stamp=ProcessInfo.processInfo.systemUptime
-            self.lastBuffer=self.stamp
+            self.stamp=now
+            self.lastBuffer=now
             self.message=playing ? (rate>0 ? "正在播放 · \(Int(rate.rounded())) BPM":"正在播放 · 正在估算节拍"):"等待持续音频"
         }
     }

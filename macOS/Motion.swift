@@ -109,8 +109,13 @@ extension PetApp {
         guard let clip=clips[clipID], enabled("preciseBeat"), music.bpm>0 else { advanceClip(dt); return }
         let total=Double(clip.durationsMs.reduce(0,+))
         let accent=Double(clip.durationsMs.prefix(clip.accentFrameIndex ?? 0).reduce(0,+))
-        let beats=music.phase+(lastTime-music.stamp)*music.bpm/60
-        var pos=(beats/Double(clip.beatsPerCycle ?? 1)*total+accent).truncatingRemainder(dividingBy:total)
+        let step=dt*music.bpm/60
+        let targetBeat=music.phase+(lastTime-music.stamp)*music.bpm/60
+        let err=(targetBeat-danceBeat).truncatingRemainder(dividingBy:1)
+        let wrappedErr=err>0.5 ? err-1 : (err < -0.5 ? err+1 : err)
+        danceBeat+=max(0,step+wrappedErr*min(0.25,dt*3))
+        var pos=(danceBeat/Double(clip.beatsPerCycle ?? 1)*total+accent).truncatingRemainder(dividingBy:total)
+        if pos<0 { pos+=total }
         for (i,n) in clip.durationsMs.enumerated() {
             pos-=Double(n)
             if pos<0 { if frame != i { frame=i; showClipFrame() }; break }

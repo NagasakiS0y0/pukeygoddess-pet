@@ -144,20 +144,7 @@ final class PetView: NSView {
     var image: NSImage? {
         didSet {
             if image !== oldValue {
-                if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                    let key = ObjectIdentifier(image!)
-                    if let cached = maskCache[key] {
-                        currentMask = cached
-                    } else if let m = AlphaMask(cgImage: cg) {
-                        if maskCache.count > 64 { maskCache.removeAll(keepingCapacity: true) }
-                        maskCache[key] = m
-                        currentMask = m
-                    } else {
-                        currentMask = nil
-                    }
-                } else {
-                    currentMask = nil
-                }
+                currentMask = nil
                 markVisualDirty()
             }
         }
@@ -226,6 +213,16 @@ final class PetView: NSView {
         let x = (dx * cos(angle) + dy * sin(angle)) * (flippedX ? -1 : 1) + sprite.width / 2
         let y = -dx * sin(angle) + dy * cos(angle) + visibleHeight / 2
         guard x >= 0, x < sprite.width, y >= 0, y < visibleHeight, let image else { return false }
+        if currentMask == nil, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let key = ObjectIdentifier(image)
+            if let cached = maskCache[key] {
+                currentMask = cached
+            } else if let m = AlphaMask(cgImage: cg) {
+                if maskCache.count > 256 { maskCache.removeAll(keepingCapacity: true) }
+                maskCache[key] = m
+                currentMask = m
+            }
+        }
         if let mask = currentMask {
             return mask.isOpaque(x: x, y: y + crop * sprite.height, in: sprite)
         }
@@ -311,6 +308,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     let scanQueue = DispatchQueue(label: "pet.scan", qos: .userInteractive)
     var scanInFlight = false
+    var danceBeat = 0.0
     var lastHitMouse = CGPoint(x: -99999, y: -99999)
     var lastHitRevision: UInt64 = UInt64.max
     var lastHitIgnore = false
@@ -370,6 +368,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         positionOnEdge()
         play("startup", mode: "startup")
         lastThirsty = lastTime
+        preloadMusicClips()
         syncLiveCapture()
         let fps = min(120.0, max(60.0, Double(NSScreen.main?.maximumFramesPerSecond ?? 60)))
         let t = Timer(timeInterval: 1.0 / fps, repeats: true) { [weak self] _ in self?.tick() }
@@ -606,7 +605,11 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if now - lastEvict > 5 {
             lastEvict = now
             let keep = ["crawl", "fall", "hop", "drag"].contains(mode) ? "" : clipID
-            clipCache = clipCache.filter { $0.key == keep || now - $0.value.lastUsed <= 15.0 }
+            let keepMusic = enabled("music")
+            let musicIDs: Set<String> = ["jump_1", "jump_2", "shake_1", "shake_2", "shake_3"]
+            clipCache = clipCache.filter {
+                $0.key == keep || (keepMusic && musicIDs.contains($0.key)) || now - $0.value.lastUsed <= 15.0
+            }
         }
         let shouldShow = !settings.hidden && !(settings.hideFullscreen && fullscreen)
         if shouldShow && !window.isVisible { window.orderFrontRegardless() }
@@ -668,26 +671,60 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pushLiveSnapshot(now: now)
     }
 
-    private func cachedFrames(for id: String, clip: Clip) -> [NSImage]? {
-        if var entry = clipCache[id] {
-            entry.lastUsed = lastTime
-            clipCache[id] = entry
-            return entry.frames
-        }
+    private static func sliceClip(_ id: String, clip: Clip, assetRoot: URL) -> [NSImage]? {
         let url = assetRoot.appendingPathComponent("Clips/\(id).png")
         guard let sheet = NSImage(contentsOf: url),
               let cg = sheet.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         var sliced: [NSImage] = []
         sliced.reserveCapacity(clip.frameCount)
         let fSize = NSSize(width: clip.frameWidth, height: clip.frameHeight)
+        let rgb = CGColorSpaceCreateDeviceRGB()
         for i in 0..<clip.frameCount {
             let col = i % clip.cols, row = i / clip.cols
             let rect = CGRect(x: col * clip.frameWidth, y: row * clip.frameHeight, width: clip.frameWidth, height: clip.frameHeight)
-            if let part = cg.cropping(to: rect) {
-                sliced.append(NSImage(cgImage: part, size: fSize))
+            guard let part = cg.cropping(to: rect) else { continue }
+            // Pre-decode PNG-8 indexed frames into native 32-bit BGRA for stutter-free drawing.
+            if let ctx = CGContext(data: nil, width: clip.frameWidth, height: clip.frameHeight,
+                                   bitsPerComponent: 8, bytesPerRow: 0, space: rgb,
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                ctx.draw(part, in: CGRect(origin: .zero, size: fSize))
+                if let decoded = ctx.makeImage() {
+                    sliced.append(NSImage(cgImage: decoded, size: fSize))
+                    continue
+                }
+            }
+            sliced.append(NSImage(cgImage: part, size: fSize))
+        }
+        return sliced.count == clip.frameCount ? sliced : nil
+    }
+
+    func preloadMusicClips() {
+        let musicIDs = ["jump_1", "jump_2", "shake_1", "shake_2", "shake_3"]
+        let pairs = musicIDs.compactMap { id in clips[id].map { (id, $0) } }
+        let root = assetRoot
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var loaded: [(String, [NSImage])] = []
+            for (id, clip) in pairs {
+                if let frames = Self.sliceClip(id, clip: clip, assetRoot: root) {
+                    loaded.append((id, frames))
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                for (id, frames) in loaded where self.clipCache[id] == nil {
+                    self.clipCache[id] = CachedClip(frames: frames, lastUsed: self.lastTime)
+                }
             }
         }
-        guard sliced.count == clip.frameCount else { return nil }
+    }
+
+    private func cachedFrames(for id: String, clip: Clip) -> [NSImage]? {
+        if var entry = clipCache[id] {
+            entry.lastUsed = lastTime
+            clipCache[id] = entry
+            return entry.frames
+        }
+        guard let sliced = Self.sliceClip(id, clip: clip, assetRoot: assetRoot) else { return nil }
         clipCache[id] = CachedClip(frames: sliced, lastUsed: lastTime)
         return sliced
     }
@@ -695,7 +732,9 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func play(_ id: String, mode newMode: String) {
         guard clips[id] != nil else { return }
         petView.squeeze = 1; petView.dizzy = 0
-        clipID = id; mode = newMode; frame = 0; frameTime = 0; showClipFrame()
+        clipID = id; mode = newMode; frame = 0; frameTime = 0
+        danceBeat = music.bpm > 0 ? music.phase + (lastTime - music.stamp) * music.bpm / 60 : 0
+        showClipFrame()
     }
 
     func showClipFrame() {
@@ -720,7 +759,8 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         frameTime += dt
         let duration = Double(clip.durationsMs[min(frame, clip.durationsMs.count - 1)]) / 1000
         if frameTime < duration { return }
-        frameTime = 0; frame += 1
+        frameTime = min(frameTime - duration, duration)
+        frame += 1
         if frame >= clip.frameCount {
             if mode == "thirsty" || mode == "dance" { frame = 0 }
             else if mode == "toast" { play("drink_\(drinkTier)_\(enabled("happy") || Bool.random() ? "happy" : "sad")", mode: "result"); return }
