@@ -112,8 +112,58 @@ enum PetSpriteRenderer {
     }
 }
 
+struct AlphaMask {
+    let width: Int
+    let height: Int
+    let bytes: [UInt8]
+
+    init?(cgImage: CGImage) {
+        let w = cgImage.width, h = cgImage.height
+        guard w > 0, h > 0 else { return nil }
+        var buf = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(
+            data: &buf, width: w, height: h,
+            bitsPerComponent: 8, bytesPerRow: w,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+        ) else { return nil }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        width = w; height = h; bytes = buf
+    }
+
+    func isOpaque(x: CGFloat, y: CGFloat, in size: CGSize) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        let px = Int((x / size.width) * CGFloat(width))
+        let py = height - 1 - Int((y / size.height) * CGFloat(height))
+        guard px >= 0, px < width, py >= 0, py < height else { return false }
+        return bytes[py * width + px] > 8
+    }
+}
+
 final class PetView: NSView {
-    var image: NSImage? { didSet { if image !== oldValue { markVisualDirty() } } }
+    var image: NSImage? {
+        didSet {
+            if image !== oldValue {
+                if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    let key = ObjectIdentifier(image!)
+                    if let cached = maskCache[key] {
+                        currentMask = cached
+                    } else if let m = AlphaMask(cgImage: cg) {
+                        if maskCache.count > 64 { maskCache.removeAll(keepingCapacity: true) }
+                        maskCache[key] = m
+                        currentMask = m
+                    } else {
+                        currentMask = nil
+                    }
+                } else {
+                    currentMask = nil
+                }
+                markVisualDirty()
+            }
+        }
+    }
+    private var maskCache: [ObjectIdentifier: AlphaMask] = [:]
+    private var currentMask: AlphaMask?
     var angle: CGFloat = 0 { didSet { if abs(angle - oldValue) > 0.0005 { markVisualDirty() } } }
     var flippedX = false { didSet { if flippedX != oldValue { markVisualDirty() } } }
     var crop: CGFloat = 0 { didSet { if abs(crop - oldValue) > 0.0005 { markVisualDirty() } } }
@@ -134,7 +184,10 @@ final class PetView: NSView {
     }
 
     var mouseDownPoint = NSPoint.zero
+    var dragOffset = CGPoint.zero
     var dragged = false
+    var isDragging = false
+    var onDragStart: (() -> Void)?
     var onClick: (() -> Void)?
     var onDrag: ((NSPoint) -> Void)?
     var onDrop: (() -> Void)?
@@ -142,8 +195,16 @@ final class PetView: NSView {
     override var isOpaque: Bool { false }
     var visibleHeight: CGFloat { sprite.height * (1 - crop) }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { nil }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.clear(bounds)
         PetSpriteRenderer.draw(
             in: ctx,
             center: CGPoint(x: bounds.midX, y: bounds.midY),
@@ -165,17 +226,33 @@ final class PetView: NSView {
         let x = (dx * cos(angle) + dy * sin(angle)) * (flippedX ? -1 : 1) + sprite.width / 2
         let y = -dx * sin(angle) + dy * cos(angle) + visibleHeight / 2
         guard x >= 0, x < sprite.width, y >= 0, y < visibleHeight, let image else { return false }
+        if let mask = currentMask {
+            return mask.isOpaque(x: x, y: y + crop * sprite.height, in: sprite)
+        }
         return image.hitTest(CGRect(x: x, y: y + crop * sprite.height, width: 1, height: 1),
                              withDestinationRect: CGRect(origin: .zero, size: sprite), context: nil, hints: nil, flipped: false)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { opaque(at: point) ? self : nil }
-    override func mouseDown(with event: NSEvent) { mouseDownPoint = event.locationInWindow; dragged = false }
+    override func hitTest(_ point: NSPoint) -> NSView? { (isDragging || opaque(at: point)) ? self : nil }
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = event.locationInWindow
+        if let win = window {
+            let mouse = NSEvent.mouseLocation
+            dragOffset = CGPoint(x: mouse.x - win.frame.minX, y: mouse.y - win.frame.minY)
+        }
+        dragged = false
+        isDragging = true
+        onDragStart?()
+    }
     override func mouseDragged(with event: NSEvent) {
         dragged = true
-        onDrag?(NSEvent.mouseLocation)
+        let mouse = NSEvent.mouseLocation
+        onDrag?(CGPoint(x: mouse.x - dragOffset.x, y: mouse.y - dragOffset.y))
     }
-    override func mouseUp(with event: NSEvent) { dragged ? onDrop?() : onClick?() }
+    override func mouseUp(with event: NSEvent) {
+        isDragging = false
+        dragged ? onDrop?() : onClick?()
+    }
     override func rightMouseDown(with event: NSEvent) { onMenu?() }
 }
 
@@ -237,6 +314,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastHitMouse = CGPoint(x: -99999, y: -99999)
     var lastHitRevision: UInt64 = UInt64.max
     var lastHitIgnore = false
+    var dragAreas: [CGRect] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -251,6 +329,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1000, height: 700)
         window = PetWindow(contentRect: CGRect(x: screen.midX, y: screen.minY, width: size.width, height: size.height), styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = false
+        window.isMovable = false
         window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         window.ignoresMouseEvents = settings.clickThrough
         petView = PetView(frame: CGRect(origin: .zero, size: size))
@@ -258,8 +337,12 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         petView.crop = CGFloat(settings.crop / 100)
         petView.brightness = settings.brightness
         window.contentView = petView
+        petView.onDragStart = { [weak self] in
+            guard let self else { return }
+            self.dragAreas = NSScreen.screens.map { $0.visibleFrame.insetBy(dx: 3, dy: 3) }
+        }
         petView.onClick = { [weak self] in self?.clickPet() }
-        petView.onDrag = { [weak self] p in self?.drag(to: p) }
+        petView.onDrag = { [weak self] p in self?.drag(toOrigin: p) }
         petView.onDrop = { [weak self] in self?.dropPet() }
         petView.onMenu = { [weak self] in self?.showPetMenu() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -508,7 +591,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func tick() {
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.05, now - lastTime); lastTime = now
-        if now - lastScan > (NSEvent.pressedMouseButtons != 0 ? 0.06 : 0.24) {
+        if mode != "drag" && now - lastScan > (NSEvent.pressedMouseButtons != 0 ? 0.10 : 0.24) {
             lastScan = now
             scheduleScan()
             considerCrossing()
@@ -670,15 +753,22 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         play("thirsty", mode: "thirsty")
     }
     func clickPet() { if mode == "thirsty" { drink() } }
-    func drag(to point: CGPoint) {
+    func drag(toOrigin origin: CGPoint) {
         guard mode != "closing" else { return }
+        let size = window.frame.size
+        let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
         let now = ProcessInfo.processInfo.systemUptime
-        throwSpeed = mode == "drag" && now > lastDrag ? min(850, max(-850, (point.x - lastX) / (now - lastDrag))) : 0
-        lastX = point.x; lastDrag = now
+        throwSpeed = mode == "drag" && now > lastDrag ? min(850, max(-850, (center.x - lastX) / (now - lastDrag))) : 0
+        lastX = center.x; lastDrag = now
         mode = "drag"
-        let area = NSScreen.screens.first { $0.frame.contains(point) }?.visibleFrame.insetBy(dx: 3, dy: 3) ?? surfaces[0]
-        let origin = CGPoint(x: point.x - window.frame.width / 2, y: point.y - window.frame.height / 2)
-        window.setFrameOrigin(CGRect(origin: origin, size: window.frame.size).keptInside(area).origin)
+        if mode != "drag" {
+            dragAreas = NSScreen.screens.map { $0.visibleFrame.insetBy(dx: 3, dy: 3) }
+        }
+        let area = dragAreas.first { $0.contains(center) } ?? surfaces[0]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        window.setFrameOrigin(CGRect(origin: origin, size: size).keptInside(area).origin)
+        CATransaction.commit()
     }
     func startFall() {
         if mode != "drag" || lastTime - lastDrag > 0.12 { throwSpeed = 0 }
