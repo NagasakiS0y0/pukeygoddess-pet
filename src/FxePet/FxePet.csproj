@@ -13,6 +13,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>pukeygoddess-pet</AssemblyName>
     <RootNamespace>FxePet</RootNamespace>
+    <Version>1.4.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

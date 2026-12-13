@@ -155,7 +155,8 @@ public partial class App : System.Windows.Application
             () => _controller.ActiveAudioSourceName,
             () => _audioSessionFilter.GetCurrentAudioApps(),
             ApplyLiveSettings,
-            () => _controller.ScheduleNextThirsty());
+            () => _controller.ScheduleNextThirsty(),
+            () => Shutdown());
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
