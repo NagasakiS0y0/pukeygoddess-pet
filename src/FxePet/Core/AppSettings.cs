@@ -32,6 +32,7 @@ public sealed class AppSettings
     public bool MusicDanceEnabled { get; set; } = true;
     public bool BpmSyncEnabled { get; set; } = true;
     public bool ThirstyEventEnabled { get; set; } = true;
+    public bool AlwaysHappyDrink { get; set; } = false;
     public double ThirstyMinMinutes { get; set; } = 3.0;
     public double ThirstyMaxMinutes { get; set; } = 6.0;
 

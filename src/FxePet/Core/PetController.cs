@@ -612,7 +612,7 @@ public sealed class PetController
 
             case PetState.DrinkingToast:
             {
-                bool happy = _rng.Next(2) == 0;
+                bool happy = _settings.AlwaysHappyDrink || _rng.Next(2) == 0;
                 string resultClip = happy ? $"drink_{_currentDrinkTier}_happy" : $"drink_{_currentDrinkTier}_sad";
                 StartClipState(PetState.DrinkingResult, resultClip, loop: false, endHoldSec: 0.75);
                 break;

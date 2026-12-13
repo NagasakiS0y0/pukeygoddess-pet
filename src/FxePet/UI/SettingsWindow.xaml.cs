@@ -101,6 +101,7 @@ public partial class SettingsWindow : Window
         MusicDanceCheck.IsChecked = _settings.MusicDanceEnabled;
         BpmSyncCheck.IsChecked = _settings.BpmSyncEnabled;
         ThirstyEventCheck.IsChecked = _settings.ThirstyEventEnabled;
+        AlwaysHappyDrinkCheck.IsChecked = _settings.AlwaysHappyDrink;
         ClickThroughCheck.IsChecked = _settings.ClickThrough;
         RandomTurnCheck.IsChecked = _settings.RandomTurnaround;
         ShakeDropCheck.IsChecked = _settings.ShakeDropEnabled;
@@ -199,6 +200,7 @@ public partial class SettingsWindow : Window
         _settings.MusicDanceEnabled = MusicDanceCheck.IsChecked == true;
         _settings.BpmSyncEnabled = BpmSyncCheck.IsChecked == true;
         _settings.ThirstyEventEnabled = ThirstyEventCheck.IsChecked == true;
+        _settings.AlwaysHappyDrink = AlwaysHappyDrinkCheck.IsChecked == true;
         _settings.ClickThrough = ClickThroughCheck.IsChecked == true;
         _settings.RandomTurnaround = RandomTurnCheck.IsChecked == true;
         _settings.ShakeDropEnabled = ShakeDropCheck.IsChecked == true;
@@ -233,6 +235,7 @@ public partial class SettingsWindow : Window
         _settings.MusicDanceEnabled = true;
         _settings.BpmSyncEnabled = true;
         _settings.ThirstyEventEnabled = true;
+        _settings.AlwaysHappyDrink = false;
         _settings.ClickThrough = false;
         _settings.RandomTurnaround = true;
         _settings.ShakeDropEnabled = true;

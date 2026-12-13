@@ -199,6 +199,7 @@
                         <CheckBox x:Name="MusicDanceCheck" Content="音乐律动" Click="OnOptionToggled" />
                         <CheckBox x:Name="BpmSyncCheck" Content="音乐律动同步 BPM 踩点（实验性）" Click="OnOptionToggled" />
                         <CheckBox x:Name="ThirstyEventCheck" Content="定时触发“想喝酒了”状态" Click="OnOptionToggled" />
+                        <CheckBox x:Name="AlwaysHappyDrinkCheck" Content="喝酒时总是开心" Click="OnOptionToggled" />
                         <CheckBox x:Name="RandomTurnCheck" Content="巡逻时偶尔随机调头反向爬行" Click="OnOptionToggled" />
                         <CheckBox x:Name="ShakeDropCheck" Content="猛晃窗口把她晃晕掉下来" Click="OnOptionToggled" />
                     </StackPanel>
