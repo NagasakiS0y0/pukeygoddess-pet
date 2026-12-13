@@ -32,37 +32,21 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -match '^v(\d+\.\d+\.\d+)') {
-            $ver = $Matches[1]
-            $verTag = "v$ver"
-          } else {
-            $csproj = [xml](Get-Content "src/FxePet/FxePet.csproj")
-            $ver = ($csproj.Project.PropertyGroup.Version | Select-Object -First 1).Trim()
-            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "1.0.0" }
-            $verTag = "v$ver"
-          }
+          $ver = if ($tag -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "1.0.0" }
           dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 `
             -p:Version=$ver `
             -p:SelfContained=false `
             -p:PublishSingleFile=true `
             -p:DebugType=None `
             -o publish/fdd
-          Copy-Item publish/fdd/pukeygoddess-pet.exe "publish/pukeygoddess-pet-$verTag-win-x64.exe"
+          Copy-Item publish/fdd/pukeygoddess-pet.exe publish/pukeygoddess-pet-win-x64.exe
 
       - name: Publish Self-Contained Standalone Single-File (win-x64)
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -match '^v(\d+\.\d+\.\d+)') {
-            $ver = $Matches[1]
-            $verTag = "v$ver"
-          } else {
-            $csproj = [xml](Get-Content "src/FxePet/FxePet.csproj")
-            $ver = ($csproj.Project.PropertyGroup.Version | Select-Object -First 1).Trim()
-            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "1.0.0" }
-            $verTag = "v$ver"
-          }
+          $ver = if ($tag -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "1.0.0" }
           dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 `
             -p:Version=$ver `
             -p:SelfContained=true `
@@ -71,7 +55,7 @@ jobs:
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None `
             -o publish/standalone
-          Copy-Item publish/standalone/pukeygoddess-pet.exe "publish/pukeygoddess-pet-$verTag-win-x64-standalone.exe"
+          Copy-Item publish/standalone/pukeygoddess-pet.exe publish/pukeygoddess-pet-win-x64-standalone.exe
 
       - name: Upload Build Artifacts
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -79,8 +63,8 @@ jobs:
         with:
           name: pukeygoddess-pet-win-x64
           path: |
-            publish/pukeygoddess-pet-*-win-x64.exe
-            publish/pukeygoddess-pet-*-win-x64-standalone.exe
+            publish/pukeygoddess-pet-win-x64.exe
+            publish/pukeygoddess-pet-win-x64-standalone.exe
 
       - name: Extract Release Notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/v')
@@ -122,5 +106,5 @@ jobs:
           body_path: publish/release-notes.md
           generate_release_notes: true
           files: |
-            publish/pukeygoddess-pet-*-win-x64.exe
-            publish/pukeygoddess-pet-*-win-x64-standalone.exe
+            publish/pukeygoddess-pet-win-x64.exe
+            publish/pukeygoddess-pet-win-x64-standalone.exe

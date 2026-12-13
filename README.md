@@ -39,8 +39,8 @@
 
 ### 方式一：直接下载（推荐）
 前往本仓库的 **[Releases](../../releases)** 页面下载最新版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
-- **`pukeygoddess-pet-vX.Y.Z-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
-- **`pukeygoddess-pet-vX.Y.Z-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 方式二：从源码编译运行
 

@@ -124,15 +124,15 @@ public static class AppUpdater
             string[] candidateNames = isStandalone
                 ? new[]
                 {
+                    "pukeygoddess-pet-win-x64-standalone.exe",
                     $"pukeygoddess-pet-{tag}-win-x64-standalone.exe",
-                    $"pukeygoddess-pet-{tag}-standalone.exe",
-                    "pukeygoddess-pet-win-x64-standalone.exe"
+                    $"pukeygoddess-pet-{tag}-standalone.exe"
                 }
                 : new[]
                 {
+                    "pukeygoddess-pet-win-x64.exe",
                     $"pukeygoddess-pet-{tag}-win-x64.exe",
-                    $"pukeygoddess-pet-{tag}.exe",
-                    "pukeygoddess-pet-win-x64.exe"
+                    $"pukeygoddess-pet-{tag}.exe"
                 };
 
             string preferredName = candidateNames[0];
