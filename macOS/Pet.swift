@@ -339,10 +339,10 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.contentView = petView
         petView.onDragStart = { [weak self] in
             guard let self else { return }
-            self.dragAreas = NSScreen.screens.map { $0.visibleFrame.insetBy(dx: 3, dy: 3) }
+            self.dragAreas = NSScreen.screens.map { $0.frame.insetBy(dx: 3, dy: 3) }
         }
         petView.onClick = { [weak self] in self?.clickPet() }
-        petView.onDrag = { [weak self] p in self?.drag(toOrigin: p) }
+        petView.onDrag = { [weak self] origin in self?.drag(toOrigin: origin) }
         petView.onDrop = { [weak self] in self?.dropPet() }
         petView.onMenu = { [weak self] in self?.showPetMenu() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -755,19 +755,34 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func clickPet() { if mode == "thirsty" { drink() } }
     func drag(toOrigin origin: CGPoint) {
         guard mode != "closing" else { return }
-        let size = window.frame.size
-        let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
         let now = ProcessInfo.processInfo.systemUptime
-        throwSpeed = mode == "drag" && now > lastDrag ? min(850, max(-850, (center.x - lastX) / (now - lastDrag))) : 0
-        lastX = center.x; lastDrag = now
-        mode = "drag"
+        var targetOrigin = origin
         if mode != "drag" {
-            dragAreas = NSScreen.screens.map { $0.visibleFrame.insetBy(dx: 3, dy: 3) }
+            dragAreas = NSScreen.screens.map { $0.frame.insetBy(dx: 3, dy: 3) }
+            let mouse = NSEvent.mouseLocation
+            if abs(window.frame.width - crawlWidth) > 2 || abs(window.frame.height - settings.height) > 2 || abs(petView.angle) > 0.05 {
+                resetSprite()
+                let upright = CGSize(width: crawlWidth, height: settings.height)
+                petView.dragOffset = CGPoint(x: upright.width / 2, y: upright.height / 2)
+                targetOrigin = CGPoint(x: mouse.x - upright.width / 2, y: mouse.y - upright.height / 2)
+                setWindowFrame(CGRect(origin: targetOrigin, size: upright))
+            }
+            lastX = mouse.x
+            lastDrag = now
+            throwSpeed = 0
+            mode = "drag"
+        }
+        let size = window.frame.size
+        let center = CGPoint(x: targetOrigin.x + size.width / 2, y: targetOrigin.y + size.height / 2)
+        let dt = now - lastDrag
+        if dt > 0.002 {
+            throwSpeed = min(850, max(-850, (center.x - lastX) / dt))
+            lastX = center.x; lastDrag = now
         }
         let area = dragAreas.first { $0.contains(center) } ?? surfaces[0]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        window.setFrameOrigin(CGRect(origin: origin, size: size).keptInside(area).origin)
+        window.setFrameOrigin(CGRect(origin: targetOrigin, size: size).keptInside(area).origin)
         CATransaction.commit()
     }
     func startFall() {
@@ -780,7 +795,18 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func dropPet() {
         scan(manual: true)
-        if !attachNear(window.frame.midPoint, maxDistance: max(50, crawlHeight / 2)) { startFall() }
+        let area = surfaces[0]
+        let nearBottomDock = dockSide == .bottom && window.frame.minY <= area.minY + max(42, crawlHeight * 0.48)
+        let dropPoint = nearBottomDock
+            ? CGPoint(x: window.frame.midX, y: area.minY + crawlHeight / 2)
+            : window.frame.midPoint
+        if nearBottomDock, locate(dropPoint, limit: max(140, crawlHeight * 1.4), floor: true, prefer: 0) {
+            mode = "crawl"
+            resetSprite()
+            positionOnEdge()
+            return
+        }
+        if !attachNear(dropPoint, maxDistance: max(60, crawlHeight * 0.65)) { startFall() }
     }
     @objc func togglePause() { paused.toggle() }
     func makeMenu() -> NSMenu {
