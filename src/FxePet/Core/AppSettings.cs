@@ -23,6 +23,7 @@ public sealed class AppSettings
     public CrawlBoundaryMode BoundaryMode { get; set; } = CrawlBoundaryMode.AllWindowsOuterEmpty;
     public bool ClickThrough { get; set; } = false;
     public bool HideOnFullscreen { get; set; } = true;
+    public bool LiveCaptureEnabled { get; set; } = false;
     public bool RandomTurnaround { get; set; } = true;
     public bool ShakeDropEnabled { get; set; } = true;
     public bool Paused { get; set; } = false;
@@ -31,6 +32,8 @@ public sealed class AppSettings
     // New event settings
     public bool MusicDanceEnabled { get; set; } = true;
     public bool BpmSyncEnabled { get; set; } = true;
+    public bool AudioWhitelistEnabled { get; set; } = false;
+    public List<string> AudioWhitelistApps { get; set; } = CreateDefaultAudioWhitelist();
     public bool ThirstyEventEnabled { get; set; } = true;
     public bool AlwaysHappyDrink { get; set; } = false;
     public double ThirstyMinMinutes { get; set; } = 3.0;
@@ -122,7 +125,20 @@ public sealed class AppSettings
         ThirstyMinMinutes = Math.Clamp(ThirstyMinMinutes, 0.5, 30.0);
         ThirstyMaxMinutes = Math.Clamp(ThirstyMaxMinutes, ThirstyMinMinutes, 60.0);
         if (TodayDrinkCount < 0) TodayDrinkCount = 0;
+        AudioWhitelistApps ??= CreateDefaultAudioWhitelist();
     }
+
+    public static List<string> CreateDefaultAudioWhitelist() => new()
+    {
+        "cloudmusic",
+        "QQMusic",
+        "Spotify",
+        "KuGou",
+        "KWMusic",
+        "AppleMusic",
+        "foobar2000",
+        "MusicBee"
+    };
 
     public void Save()
     {

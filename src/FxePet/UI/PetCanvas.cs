@@ -9,27 +9,20 @@ using Point = System.Windows.Point;
 namespace FxePet.UI;
 
 /// <summary>
-/// Hardware-accelerated WPF visual rendering Fan Xun'er's crawling frames, all normalized event clips,
-/// and procedural cartoon dizzy stars. Transparent pixels remain 100% OS click-through.
+/// Shared frozen sprite loader and renderer used by both the desktop overlay PetCanvas
+/// and the optional LiveCaptureWindow so textures are never duplicated in memory.
 /// </summary>
-public sealed class PetCanvas : FrameworkElement
+public static class PetSpriteRenderer
 {
-    private readonly BitmapSource[] _crawlFrames;
-    private ClipLibrary? _clipLibrary;
-    private PetRenderSnapshot? _snapshot;
-    private PetRenderSnapshot? _lastRendered;
-
+    private static readonly BitmapSource[] CrawlFrames = LoadCrawlFrames();
     private static readonly SolidColorBrush StarFillBrush = CreateFrozenBrush(Color.FromRgb(255, 224, 92));
     private static readonly SolidColorBrush StarAltBrush = CreateFrozenBrush(Color.FromRgb(255, 168, 196));
     private static readonly Pen InkOutlinePen = CreateFrozenPen(Color.FromRgb(26, 18, 22), 1.6);
     private static readonly Pen OrbitPen = CreateFrozenPen(Color.FromArgb(150, 255, 232, 130), 1.4, dashed: true);
 
-    public PetCanvas()
+    private static BitmapSource[] LoadCrawlFrames()
     {
-        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
-        RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
-
-        _crawlFrames = new BitmapSource[3];
+        var frames = new BitmapSource[3];
         for (int i = 0; i < 3; i++)
         {
             var bmp = new BitmapImage();
@@ -38,129 +31,94 @@ public sealed class PetCanvas : FrameworkElement
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.EndInit();
             bmp.Freeze();
-            _crawlFrames[i] = bmp;
+            frames[i] = bmp;
         }
+        return frames;
     }
 
-    public void SetClipLibrary(ClipLibrary clipLibrary)
+    public static BitmapSource? ResolveFrame(PetRenderSnapshot snap, ClipLibrary? clipLibrary)
     {
-        _clipLibrary = clipLibrary;
-    }
-
-    public void UpdateSnapshot(PetRenderSnapshot snapshot)
-    {
-        _snapshot = snapshot;
-        if (NeedsVisualRedraw(snapshot, _lastRendered))
+        if (snap.ActiveClipId != null && clipLibrary != null)
         {
-            _lastRendered = snapshot;
-            InvalidateVisual();
-        }
-    }
-
-    private static bool NeedsVisualRedraw(PetRenderSnapshot a, PetRenderSnapshot? b)
-    {
-        if (b == null) return true;
-        if (a.Visible != b.Visible ||
-            a.FrameIndex != b.FrameIndex ||
-            a.ActiveClipId != b.ActiveClipId ||
-            a.FlipHorizontal != b.FlipHorizontal ||
-            a.State != b.State)
-            return true;
-
-        if (Math.Abs(a.RenderWidth - b.RenderWidth) > 0.05 ||
-            Math.Abs(a.RenderHeight - b.RenderHeight) > 0.05 ||
-            Math.Abs(a.BottomCropRatio - b.BottomCropRatio) > 0.001 ||
-            Math.Abs(a.RotationDeg - b.RotationDeg) > 0.05 ||
-            Math.Abs(a.SquashX - b.SquashX) > 0.002 ||
-            Math.Abs(a.SquashY - b.SquashY) > 0.002 ||
-            Math.Abs(a.DizzyIntensity - b.DizzyIntensity) > 0.005 ||
-            (a.DizzyIntensity > 0.01 && Math.Abs(a.DizzyPhaseRad - b.DizzyPhaseRad) > 0.02))
-            return true;
-
-        // Convex corner clip mask depends on relative (Vertex - Anchor) offset
-        if (a.CornerMask.HasValue != b.CornerMask.HasValue)
-            return true;
-        if (a.CornerMask.HasValue && b.CornerMask.HasValue)
-        {
-            var ca = a.CornerMask.Value;
-            var cb = b.CornerMask.Value;
-            if (Math.Abs((ca.VertexX - a.AnchorX) - (cb.VertexX - b.AnchorX)) > 0.25 ||
-                Math.Abs((ca.VertexY - a.AnchorY) - (cb.VertexY - b.AnchorY)) > 0.25 ||
-                ca.SolidDirX != cb.SolidDirX ||
-                ca.SolidDirY != cb.SolidDirY)
-                return true;
+            var clip = clipLibrary.GetClip(snap.ActiveClipId);
+            if (clip != null && clip.Frames.Length > 0)
+            {
+                return clip.Frames[Math.Clamp(snap.FrameIndex, 0, clip.Frames.Length - 1)];
+            }
         }
 
-        // Pure straight-line translation with identical sprite visual: DWM moves the window at native Hz without redrawing!
-        return false;
+        return CrawlFrames[Math.Clamp(snap.FrameIndex, 0, CrawlFrames.Length - 1)];
     }
 
-    protected override void OnRender(DrawingContext dc)
+    /// <summary>
+    /// Renders Fan Xun'er at target local position (anchorLocalX, anchorLocalY) using the given scale (DIPs per physical px).
+    /// </summary>
+    public static void DrawPet(
+        DrawingContext dc,
+        PetRenderSnapshot snapshot,
+        ClipLibrary? clipLibrary,
+        double anchorLocalX,
+        double anchorLocalY,
+        double scaleX,
+        double scaleY,
+        double canvasWidth,
+        double canvasHeight)
     {
-        base.OnRender(dc);
-        if (_snapshot == null || !_snapshot.Visible)
+        if (!snapshot.Visible)
             return;
 
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-        double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
-
-        double w = _snapshot.RenderWidth / dpiX;
-        double h = _snapshot.RenderHeight / dpiY;
-        double cx = ActualWidth * 0.5;
-        double cy = ActualHeight * 0.5;
-
-        BitmapSource? frame = ResolveFrame(_snapshot);
+        BitmapSource? frame = ResolveFrame(snapshot, clipLibrary);
         if (frame == null)
             return;
 
-        // Exclude the solid window corner quadrant when rounding a protruding convex corner,
-        // so her flat base stays cleanly hidden behind the window corner instead of floating outside.
+        double w = snapshot.RenderWidth * scaleX;
+        double h = snapshot.RenderHeight * scaleY;
+
+        // Exclude solid window corner quadrant when rounding a protruding convex corner
         bool pushedCornerClip = false;
-        if (_snapshot.CornerMask is ConvexCornerMask cm && _snapshot.ActiveClipId == null)
+        if (snapshot.CornerMask is ConvexCornerMask cm && snapshot.ActiveClipId == null)
         {
-            double vx = cx + (cm.VertexX - _snapshot.AnchorX) / dpiX;
-            double vy = cy + (cm.VertexY - _snapshot.AnchorY) / dpiY;
+            double vx = anchorLocalX + (cm.VertexX - snapshot.AnchorX) * scaleX;
+            double vy = anchorLocalY + (cm.VertexY - snapshot.AnchorY) * scaleY;
 
             double rx0 = cm.SolidDirX < 0 ? 0.0 : vx;
-            double rx1 = cm.SolidDirX < 0 ? vx : ActualWidth;
+            double rx1 = cm.SolidDirX < 0 ? vx : canvasWidth;
             double ry0 = cm.SolidDirY < 0 ? 0.0 : vy;
-            double ry1 = cm.SolidDirY < 0 ? vy : ActualHeight;
+            double ry1 = cm.SolidDirY < 0 ? vy : canvasHeight;
 
             if (rx1 > rx0 + 0.5 && ry1 > ry0 + 0.5)
             {
-                var fullGeo = new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight));
-                var solidGeo = new RectangleGeometry(new Rect(rx0, ry0, rx1 - rx0, ry1 - ry0), 6.0, 6.0);
+                double cornerRad = Math.Max(2.0, 6.0 * Math.Min(scaleX, scaleY));
+                var fullGeo = new RectangleGeometry(new Rect(0, 0, canvasWidth, canvasHeight));
+                var solidGeo = new RectangleGeometry(new Rect(rx0, ry0, rx1 - rx0, ry1 - ry0), cornerRad, cornerRad);
                 var excludeClip = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeo, solidGeo);
                 dc.PushClip(excludeClip);
                 pushedCornerClip = true;
             }
         }
 
-        // 1. Draw Fan Xun'er sprite anchored at bottom-center (cx, cy)
-        dc.PushTransform(new TranslateTransform(cx, cy));
+        dc.PushTransform(new TranslateTransform(anchorLocalX, anchorLocalY));
 
-        if (_snapshot.State == PetState.Falling)
+        if (snapshot.State == PetState.Falling)
         {
-            dc.PushTransform(new RotateTransform(_snapshot.RotationDeg, 0, -h * 0.5));
+            dc.PushTransform(new RotateTransform(snapshot.RotationDeg, 0, -h * 0.5));
         }
         else
         {
-            dc.PushTransform(new RotateTransform(_snapshot.RotationDeg, 0, 0));
+            dc.PushTransform(new RotateTransform(snapshot.RotationDeg, 0, 0));
         }
 
-        double sx = (_snapshot.FlipHorizontal ? -1.0 : 1.0) * _snapshot.SquashX;
-        double sy = _snapshot.SquashY;
+        double sx = (snapshot.FlipHorizontal ? -1.0 : 1.0) * snapshot.SquashX;
+        double sy = snapshot.SquashY;
         dc.PushTransform(new ScaleTransform(sx, sy, 0, 0));
 
-        double cropRatio = Math.Clamp(_snapshot.BottomCropRatio, 0.0, 0.60);
-        if (cropRatio > 0.001 && _snapshot.ActiveClipId == null)
+        double cropRatio = Math.Clamp(snapshot.BottomCropRatio, 0.0, 0.60);
+        if (cropRatio > 0.001 && snapshot.ActiveClipId == null)
         {
-            // Clip off the bottom portion while preserving full head scale and keeping the cut edge flush at y = 0
             double visH = h * (1.0 - cropRatio);
             dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, -visH, w, visH)));
             dc.DrawImage(frame, new Rect(-w * 0.5, -visH, w, h));
-            dc.Pop(); // Clip
+            dc.Pop();
         }
         else
         {
@@ -173,28 +131,13 @@ public sealed class PetCanvas : FrameworkElement
 
         if (pushedCornerClip)
         {
-            dc.Pop(); // Convex corner exclude clip
+            dc.Pop();
         }
 
-        // 2. Draw hand-drawn spinning dizzy halo & stars when dazed after landing
-        if (_snapshot.DizzyIntensity > 0.01)
+        if (snapshot.DizzyIntensity > 0.01)
         {
-            DrawDizzyStars(dc, cx, cy - h * 1.12, w, h, _snapshot.DizzyPhaseRad, _snapshot.DizzyIntensity);
+            DrawDizzyStars(dc, anchorLocalX, anchorLocalY - h * 1.12, w, h, snapshot.DizzyPhaseRad, snapshot.DizzyIntensity);
         }
-    }
-
-    private BitmapSource? ResolveFrame(PetRenderSnapshot snap)
-    {
-        if (snap.ActiveClipId != null && _clipLibrary != null)
-        {
-            var clip = _clipLibrary.GetClip(snap.ActiveClipId);
-            if (clip != null && clip.Frames.Length > 0)
-            {
-                return clip.Frames[Math.Clamp(snap.FrameIndex, 0, clip.Frames.Length - 1)];
-            }
-        }
-
-        return _crawlFrames[Math.Clamp(snap.FrameIndex, 0, _crawlFrames.Length - 1)];
     }
 
     private static void DrawDizzyStars(
@@ -221,7 +164,7 @@ public sealed class PetCanvas : FrameworkElement
             double sy = centerY + Math.Sin(angle) * ry;
 
             double depthScale = 0.80 + 0.30 * ((Math.Sin(angle) + 1.0) * 0.5);
-            double outerR = Math.Max(4.5, petH * 0.11) * depthScale;
+            double outerR = Math.Max(3.0, petH * 0.11) * depthScale;
             double innerR = outerR * 0.42;
 
             var geo = CreateStarGeometry(sx, sy, outerR, innerR, points: 4, spinRad: angle * 0.7);
@@ -281,5 +224,95 @@ public sealed class PetCanvas : FrameworkElement
         }
         p.Freeze();
         return p;
+    }
+}
+
+/// <summary>
+/// Hardware-accelerated WPF visual for the desktop overlay PetWindow.
+/// Transparent pixels remain 100% OS click-through.
+/// </summary>
+public sealed class PetCanvas : FrameworkElement
+{
+    private ClipLibrary? _clipLibrary;
+    private PetRenderSnapshot? _snapshot;
+    private PetRenderSnapshot? _lastRendered;
+
+    public PetCanvas()
+    {
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+        RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
+    }
+
+    public void SetClipLibrary(ClipLibrary clipLibrary)
+    {
+        _clipLibrary = clipLibrary;
+    }
+
+    public void UpdateSnapshot(PetRenderSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        if (NeedsVisualRedraw(snapshot, _lastRendered))
+        {
+            _lastRendered = snapshot;
+            InvalidateVisual();
+        }
+    }
+
+    private static bool NeedsVisualRedraw(PetRenderSnapshot a, PetRenderSnapshot? b)
+    {
+        if (b == null) return true;
+        if (a.Visible != b.Visible ||
+            a.FrameIndex != b.FrameIndex ||
+            a.ActiveClipId != b.ActiveClipId ||
+            a.FlipHorizontal != b.FlipHorizontal ||
+            a.State != b.State)
+            return true;
+
+        if (Math.Abs(a.RenderWidth - b.RenderWidth) > 0.05 ||
+            Math.Abs(a.RenderHeight - b.RenderHeight) > 0.05 ||
+            Math.Abs(a.BottomCropRatio - b.BottomCropRatio) > 0.001 ||
+            Math.Abs(a.RotationDeg - b.RotationDeg) > 0.05 ||
+            Math.Abs(a.SquashX - b.SquashX) > 0.002 ||
+            Math.Abs(a.SquashY - b.SquashY) > 0.002 ||
+            Math.Abs(a.DizzyIntensity - b.DizzyIntensity) > 0.005 ||
+            (a.DizzyIntensity > 0.01 && Math.Abs(a.DizzyPhaseRad - b.DizzyPhaseRad) > 0.02))
+            return true;
+
+        if (a.CornerMask.HasValue != b.CornerMask.HasValue)
+            return true;
+        if (a.CornerMask.HasValue && b.CornerMask.HasValue)
+        {
+            var ca = a.CornerMask.Value;
+            var cb = b.CornerMask.Value;
+            if (Math.Abs((ca.VertexX - a.AnchorX) - (cb.VertexX - b.AnchorX)) > 0.25 ||
+                Math.Abs((ca.VertexY - a.AnchorY) - (cb.VertexY - b.AnchorY)) > 0.25 ||
+                ca.SolidDirX != cb.SolidDirX ||
+                ca.SolidDirY != cb.SolidDirY)
+                return true;
+        }
+
+        return false;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        if (_snapshot == null || !_snapshot.Visible)
+            return;
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double invDpiX = dpi.DpiScaleX > 0 ? 1.0 / dpi.DpiScaleX : 1.0;
+        double invDpiY = dpi.DpiScaleY > 0 ? 1.0 / dpi.DpiScaleY : 1.0;
+
+        PetSpriteRenderer.DrawPet(
+            dc,
+            _snapshot,
+            _clipLibrary,
+            anchorLocalX: ActualWidth * 0.5,
+            anchorLocalY: ActualHeight * 0.5,
+            scaleX: invDpiX,
+            scaleY: invDpiY,
+            canvasWidth: ActualWidth,
+            canvasHeight: ActualHeight);
     }
 }

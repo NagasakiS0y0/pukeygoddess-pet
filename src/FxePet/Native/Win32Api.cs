@@ -23,6 +23,9 @@ internal static class Win32Api
 
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWCP_ROUND = 2;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
 
@@ -116,6 +119,23 @@ internal static class Win32Api
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    public static void EnableDarkTitleBar(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return;
+        int dark = 1;
+        _ = DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+    }
+
+    public static void EnableRoundedCorners(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return;
+        int pref = DWMWCP_ROUND;
+        _ = DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+    }
 
     [DllImport("shell32.dll")]
     public static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE pquns);

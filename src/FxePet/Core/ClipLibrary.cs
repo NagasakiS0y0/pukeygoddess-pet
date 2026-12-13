@@ -85,8 +85,14 @@ public sealed class LoadedClip
 /// </summary>
 public sealed class ClipLibrary
 {
+    private sealed class CachedClipEntry
+    {
+        public required LoadedClip Clip { get; init; }
+        public double LastUsedSec { get; set; }
+    }
+
     private readonly Dictionary<string, ClipMetadata> _metadata;
-    private readonly Dictionary<string, LoadedClip> _cache = new();
+    private readonly Dictionary<string, CachedClipEntry> _cache = new();
 
     public static readonly string[] MusicClipIds = { "jump_1", "jump_2", "shake_1", "shake_2", "shake_3" };
 
@@ -112,10 +118,13 @@ public sealed class ClipLibrary
     public ClipMetadata? GetMetadata(string clipId) =>
         _metadata.TryGetValue(clipId, out var meta) ? meta : null;
 
-    public LoadedClip? GetClip(string clipId)
+    public LoadedClip? GetClip(string clipId, double nowSec = -1.0)
     {
         if (_cache.TryGetValue(clipId, out var existing))
-            return existing;
+        {
+            if (nowSec >= 0) existing.LastUsedSec = nowSec;
+            return existing.Clip;
+        }
 
         if (!_metadata.TryGetValue(clipId, out var meta))
             return null;
@@ -145,12 +154,48 @@ public sealed class ClipLibrary
             }
 
             var loaded = new LoadedClip(meta, frames);
-            _cache[clipId] = loaded;
+            _cache[clipId] = new CachedClipEntry
+            {
+                Clip = loaded,
+                LastUsedSec = nowSec >= 0 ? nowSec : 0.0
+            };
             return loaded;
         }
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Releases decoded event sprite sheets that haven't been used for idleSeconds,
+    /// keeping steady-state RAM footprint low during normal crawling.
+    /// </summary>
+    public void EvictIdleClips(double nowSec, double idleSeconds, string? keepClipId)
+    {
+        if (_cache.Count == 0) return;
+
+        List<string>? toRemove = null;
+        foreach (var kv in _cache)
+        {
+            if (kv.Key == keepClipId)
+            {
+                kv.Value.LastUsedSec = nowSec;
+                continue;
+            }
+            if (nowSec - kv.Value.LastUsedSec >= idleSeconds)
+            {
+                toRemove ??= new List<string>(4);
+                toRemove.Add(kv.Key);
+            }
+        }
+
+        if (toRemove != null && toRemove.Count > 0)
+        {
+            foreach (var id in toRemove)
+                _cache.Remove(id);
+
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
         }
     }
 }

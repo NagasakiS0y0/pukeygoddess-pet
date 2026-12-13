@@ -21,16 +21,17 @@
   - 关闭/最小化脚下窗口、或**抓住窗口标题栏快速猛晃**把她晃下来，都会触发自由落体 → 砸到下方窗口顶边或屏幕底边 → Q 弹压扁回弹 + 旋转手绘眩晕星星约 1.6 秒 → 起身继续爬（猛晃掉落带 450ms 防同窗口误接保护）；
   - 透明区域 100% 系统级鼠标穿透，不透明区域支持自由拖拽与**惯性甩出**（贴近边缘轻放吸附，快速甩手按抛物线飞出并在屏幕边缘弹性反弹后落地晕倒）。
 - **电脑播放音乐律动 & BPM 踩点（实验性）**
-  - 零第三方依赖接入 Windows Core Audio (WASAPI Loopback) 实时检测持续音频输出（自动过滤短暂提示音，支持切换耳机/蓝牙自动重连）；
+  - 零第三方依赖接入 Windows Core Audio (WASAPI) 进程级音频会话过滤与 Loopback 捕获，支持「**全部程序** / **进程白名单**」切换（预置网易云、QQ 音乐、Spotify、酷狗、Apple Music 等常见音乐软件，避免游戏/语音/底噪误触发）；
   - 检测到音乐播放时，无论正立、挂在侧边还是倒挂顶边，都会立刻按当前边缘角度就地随机轮播 `jumping` / `shaking` 跃动动画；
-  - 内置实时频谱起音 + 自相关 BPM 估计 + 锁相环（PLL）相位追踪，鼓点明显的曲目可自动锁定节拍踩点跃动（支持设置页实时查看检测 BPM 与一键开关）。
+  - 内置纯内存长窗口累积 BPM 直方图 + 锁相环（PLL）相位追踪（不写额外文件、不记录听歌历史），鼓点明显的曲目可稳定锁定节拍踩点跃动。
 - **定时想喝酒 & 三阶段共饮系统**
   - 每隔一定随机时间（默认 3~6 分钟，可调）触发“想喝酒了”弹跳团子状态，单击即可与她共饮；
   - 先播举杯动画，再随机触发开心 / 不开心两种结果动画并尾帧自然停留；
   - 按当日累计饮酒杯数自动切换阶段：**1~3 杯（1 阶段）**、**4~6 杯（2 阶段）**、**7 杯及以上（3 阶段）**，跨天自动清零。
-- **开启 / 关闭仪式 & 灵活外观控制**
+- **开启 / 关闭仪式、直播模式与黑粉主题设置**
   - 启动播放专属登场动画，退出时播完告别动画后优雅关闭（再次点击退出可立即结束）；
-  - 精简右键/托盘菜单聚焦高频操作，分组设置界面支持调节角色高度（`28~260px`）、爬行底部裁切（`0%~60%`，可自由调至仅露到嘴或探头偷瞄）、爬行速度（`20~600px/s`）、想喝酒频率、完全鼠标穿透、全屏游戏/视频自动隐藏与开机自启。
+  - 内置**直播模式**：按需弹出独立透明镜像窗 `pukeygoddess-pet Live`，支持 OBS / 直播姬 WGC 窗口采集保留原生透明通道（关闭即销毁，普通模式零开销）；
+  - 黑底樱粉统一视觉风格，支持角色高度（`28~260px`）、底部裁切（`0%~60%`）、爬行速度（`20~600px/s`）、喝酒时总是开心、完全鼠标穿透、全屏游戏/视频自动隐藏与开机自启。
 
 ---
 
@@ -38,8 +39,8 @@
 
 ### 方式一：直接下载（推荐）
 前往本仓库的 **[Releases](../../releases)** 页面下载最新版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
-- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 83 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
-- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 11 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 方式二：从源码编译运行
 
@@ -88,13 +89,15 @@ src/FxePet/
 ├── Native/
 │   ├── Win32Api.cs          # Win32 / DWM / Shell P/Invoke 封装
 │   ├── DesktopWindowScanner.cs # DWM 无阴影窗口扫描与全屏游戏/视频识别
-│   ├── AudioActivityDetector.cs # WASAPI 音频电平检测器
-│   └── BeatSyncEngine.cs    # WASAPI Loopback 实时 BPM 与 PLL 节拍相位引擎
+│   ├── AudioSessionFilter.cs # WASAPI 进程级音频会话白名单过滤器
+│   └── BeatSyncEngine.cs    # WASAPI Loopback 纯内存长窗口 BPM 与 PLL 节拍引擎
 └── UI/
-    ├── PetCanvas.cs         # WPF 硬件加速精灵渲染与手绘风眩晕星星绘制
-    ├── PetWindow.xaml(.cs)  # 透明置顶无焦点窗口与点击/拖拽分离处理
+    ├── PetCanvas.cs         # WPF 共享精灵渲染器与手绘风眩晕星星绘制
+    ├── PetWindow.xaml(.cs)  # 透明置顶无焦点窗口与原生 VSync 高刷渲染
+    ├── LiveCaptureWindow.cs # 独立透明直播采集镜像窗（WGC 兼容，按需创建）
+    ├── DarkPinkMenuRenderer.cs # 黑底樱粉右键/托盘菜单渲染器
     ├── TrayManager.cs       # 系统托盘图标与右键菜单管理
-    └── SettingsWindow.xaml(.cs) # 深色主题设置面板
+    └── SettingsWindow.xaml(.cs) # 黑底樱粉深色主题设置面板
 ```
 
 ---

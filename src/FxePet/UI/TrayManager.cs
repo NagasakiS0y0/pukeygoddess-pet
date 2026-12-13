@@ -34,7 +34,15 @@ public sealed class TrayManager : IDisposable
         _onOpenSettings = onOpenSettings;
         _onExit = onExit;
 
-        _menu = new ContextMenuStrip();
+        _menu = new ContextMenuStrip
+        {
+            Renderer = new DarkPinkMenuRenderer(),
+            Font = new Font("Microsoft YaHei UI", 9.5f, System.Drawing.FontStyle.Regular),
+            ShowImageMargin = true,
+            Padding = new Padding(2, 5, 2, 5),
+            BackColor = Color.FromArgb(29, 29, 37),
+            ForeColor = Color.FromArgb(236, 236, 242)
+        };
 
         // Keep right-click / tray menu focused on frequent daily actions;
         // less frequent preferences live cleanly inside the Settings window.
@@ -62,11 +70,20 @@ public sealed class TrayManager : IDisposable
         _menu.Items.Add(settingsItem);
         _menu.Items.Add(exitItem);
 
+        foreach (ToolStripItem item in _menu.Items)
+        {
+            if (item is ToolStripMenuItem mi)
+            {
+                mi.Padding = new Padding(4, 4, 10, 4);
+            }
+        }
+
         _menu.Opening += (_, _) => SyncMenuStates();
         _menu.Opened += (_, _) =>
         {
             if (_menu.IsHandleCreated)
             {
+                Win32Api.EnableRoundedCorners(_menu.Handle);
                 Win32Api.SetForegroundWindow(_menu.Handle);
             }
         };

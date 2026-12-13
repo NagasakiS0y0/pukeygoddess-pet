@@ -28,6 +28,7 @@ public sealed class PetRenderSnapshot
 {
     public double AnchorX { get; init; }
     public double AnchorY { get; init; }
+    public PixelRect ActiveWorkArea { get; init; }
     public double RenderWidth { get; init; }
     public double RenderHeight { get; init; }
     public double BottomCropRatio { get; init; }
@@ -50,12 +51,30 @@ public sealed class PetController
     public const double EventStandingHeightMultiplier = 1.65;
 
     private readonly DesktopWindowScanner _scanner;
-    private readonly AudioActivityDetector _audioDetector;
+    private readonly AudioSessionFilter _audioSessionFilter;
     private readonly BeatSyncEngine _beatSyncEngine;
     private readonly ClipLibrary _clipLibrary;
     private readonly WindowMotionTracker _motionTracker = new();
     private readonly AppSettings _settings;
     private readonly Random _rng = new();
+
+    // Background desktop/audio polling snapshots (keeps WPF UI thread 100% non-blocking!)
+    private readonly CancellationTokenSource _bgCts = new();
+    private readonly Thread _bgScanThread;
+    private readonly object _bgSync = new();
+    private volatile Screen _bgMonitor;
+    private volatile bool _bgForegroundOnly;
+    private volatile bool _bgHideFullscreen;
+    private volatile bool _bgMusicEnabled;
+    private volatile bool _bgWhitelistEnabled;
+    private volatile string[] _bgWhitelistCopy = Array.Empty<string>();
+
+    private List<TrackedWindow>? _pendingWindows;
+    private PixelRect _pendingWorkArea;
+    private bool _pendingFullscreenHidden;
+    private bool _hasPendingDesktopSnapshot;
+
+    private AudioFilterStatus _latestAudioStatus;
 
     private Screen _activeMonitor;
     private DesktopContourResult _contour;
@@ -91,7 +110,6 @@ public sealed class PetController
 
     // Animation timing
     private double _elapsedSec;
-    private double _lastScanSec = -10.0;
     private double _animAccumSec;
     private int _crawlFrameIndex;
     private double _nextRandomTurnSec;
@@ -108,6 +126,8 @@ public sealed class PetController
     // Music dancing state
     private bool _isMusicPlaying;
     private double _nextMusicClipSwitchSec;
+    private double _lastCacheEvictSec;
+    private string? _activeAudioSourceName;
 
     // Thirsty & drinking state
     private double _nextThirstySec;
@@ -145,6 +165,7 @@ public sealed class PetController
     public bool IsManuallyHidden => _manualHidden;
     public bool IsMusicDetected => _isMusicPlaying;
     public BeatSnapshot LatestBeatSnapshot { get; private set; }
+    public string? ActiveAudioSourceName => _activeAudioSourceName;
 
     public double CrawlHeight => _settings.PetHeightPx;
     public double VisibleCrawlHeight => _settings.PetHeightPx * (1.0 - _settings.CrawlBottomCropPercent / 100.0);
@@ -153,23 +174,33 @@ public sealed class PetController
 
     public PetController(
         DesktopWindowScanner scanner,
-        AudioActivityDetector audioDetector,
+        AudioSessionFilter audioSessionFilter,
         BeatSyncEngine beatSyncEngine,
         ClipLibrary clipLibrary,
         AppSettings settings)
     {
         _scanner = scanner;
-        _audioDetector = audioDetector;
+        _audioSessionFilter = audioSessionFilter;
         _beatSyncEngine = beatSyncEngine;
         _clipLibrary = clipLibrary;
         _settings = settings;
         _activeMonitor = _scanner.GetPrimaryMonitor();
-        _contour = ScanCurrentMonitor();
+        _bgMonitor = _activeMonitor;
+        SyncBackgroundConfig();
+        _contour = ScanCurrentMonitorSync();
 
         SpawnAtRandomFloorEdge();
         ScheduleNextRandomTurn();
         ScheduleNextRandomSpeed(immediate: true);
         ScheduleNextThirsty();
+
+        _bgScanThread = new Thread(BackgroundPollLoop)
+        {
+            IsBackground = true,
+            Name = "DesktopAndAudioScanThread",
+            Priority = ThreadPriority.BelowNormal
+        };
+        _bgScanThread.Start();
 
         if (_clipLibrary.HasClip("startup"))
         {
@@ -178,6 +209,83 @@ public sealed class PetController
         else
         {
             State = PetState.Crawling;
+        }
+    }
+
+    public void Dispose()
+    {
+        _bgCts.Cancel();
+        try { _bgScanThread.Join(300); } catch { }
+        _bgCts.Dispose();
+    }
+
+    private void SyncBackgroundConfig()
+    {
+        _bgMonitor = _activeMonitor;
+        _bgForegroundOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
+        _bgHideFullscreen = _settings.HideOnFullscreen;
+        _bgMusicEnabled = _settings.MusicDanceEnabled;
+        _bgWhitelistEnabled = _settings.AudioWhitelistEnabled;
+        // Lightweight copy only when count or mode might have changed
+        var wl = _settings.AudioWhitelistApps;
+        if (_bgWhitelistCopy.Length != wl.Count)
+            _bgWhitelistCopy = wl.ToArray();
+    }
+
+    public void RefreshWhitelistSnapshot()
+    {
+        _bgWhitelistCopy = _settings.AudioWhitelistApps.ToArray();
+    }
+
+    private void BackgroundPollLoop()
+    {
+        var token = _bgCts.Token;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        double lastAudioPollSec = -10.0;
+
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                double nowSec = sw.Elapsed.TotalSeconds;
+                var monitor = _bgMonitor;
+                var workArea = DesktopWindowScanner.ToPixelRect(monitor.WorkingArea);
+                var windows = _scanner.ScanVisibleWindowsOnMonitor(monitor, foregroundOnly: _bgForegroundOnly);
+                bool fsHidden = _bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(monitor);
+
+                lock (_bgSync)
+                {
+                    _pendingWorkArea = workArea;
+                    _pendingWindows = windows;
+                    _pendingFullscreenHidden = fsHidden;
+                    _hasPendingDesktopSnapshot = true;
+                }
+
+                // Poll WASAPI per-process audio sessions ~4 Hz off the UI thread!
+                if (nowSec - lastAudioPollSec >= 0.24)
+                {
+                    lastAudioPollSec = nowSec;
+                    if (_bgMusicEnabled)
+                    {
+                        var st = _audioSessionFilter.Poll(
+                            nowSec,
+                            _bgWhitelistEnabled,
+                            _bgWhitelistCopy,
+                            peakThreshold: 0.008f);
+                        lock (_bgSync) { _latestAudioStatus = st; }
+                    }
+                    else
+                    {
+                        lock (_bgSync) { _latestAudioStatus = default; }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient Win32/COM errors
+            }
+
+            try { Task.Delay(55, token).Wait(token); } catch { break; }
         }
     }
 
@@ -196,7 +304,7 @@ public sealed class PetController
     public void RespawnRandom()
     {
         if (State == PetState.Closing) return;
-        _contour = ScanCurrentMonitor();
+        _contour = ScanCurrentMonitorSync();
         ExitClipStateTo(PetState.Crawling);
         _squashX = 1.0;
         _squashY = 1.0;
@@ -331,7 +439,8 @@ public sealed class PetController
         if (State != PetState.Dragging) return;
 
         _activeMonitor = _scanner.GetMonitorForPoint((int)Math.Round(cursorX), (int)Math.Round(cursorY));
-        _contour = ScanCurrentMonitor();
+        _bgMonitor = _activeMonitor;
+        _contour = ScanCurrentMonitorSync();
 
         // Compute punchy release throw velocity from recent ~68ms drag samples
         double throwVx = 0;
@@ -378,24 +487,38 @@ public sealed class PetController
     {
         dt = Math.Clamp(dt, 0.001, 0.05);
         _elapsedSec += dt;
+        SyncBackgroundConfig();
 
-        // Periodically rescan desktop windows (~20 Hz)
-        if (_elapsedSec - _lastScanSec >= 0.05)
+        // Consume latest off-thread desktop scan snapshot without ever blocking the UI thread!
+        if (_hasPendingDesktopSnapshot)
         {
-            _lastScanSec = _elapsedSec;
-            RefreshDesktopGeometry();
+            RefreshDesktopGeometryFromBg();
         }
 
-        // Poll system audio playback & live BPM/Beat-Phase lock
+        // Periodically evict idle decoded event clip bitmaps to keep RAM lean
+        if (_elapsedSec - _lastCacheEvictSec >= 5.0)
+        {
+            _lastCacheEvictSec = _elapsedSec;
+            _clipLibrary.EvictIdleClips(_elapsedSec, idleSeconds: 15.0, keepClipId: _activeClipId);
+        }
+
+        // Read off-thread WASAPI per-process audio filter status (zero UI-thread COM calls!)
         if (_settings.MusicDanceEnabled && State != PetState.Closing)
         {
+            AudioFilterStatus sessionStatus;
+            lock (_bgSync) { sessionStatus = _latestAudioStatus; }
+
+            bool musicActive = sessionStatus.IsAudioActive;
+            _isMusicPlaying = musicActive;
+            _activeAudioSourceName = musicActive ? sessionStatus.ActiveProcessName : null;
+            _beatSyncEngine.SetAnalysisGate(musicActive);
             LatestBeatSnapshot = _beatSyncEngine.GetSnapshot();
-            bool peakActive = _audioDetector.Poll(_elapsedSec);
-            _isMusicPlaying = LatestBeatSnapshot.IsAudioActive || peakActive;
         }
         else
         {
+            _beatSyncEngine.SetAnalysisGate(false);
             LatestBeatSnapshot = default;
+            _activeAudioSourceName = null;
             _isMusicPlaying = false;
         }
 
@@ -516,6 +639,7 @@ public sealed class PetController
         {
             AnchorX = _renderAnchorX,
             AnchorY = _renderAnchorY,
+            ActiveWorkArea = _contour.WorkArea,
             RenderWidth = renderW,
             RenderHeight = renderH,
             BottomCropRatio = bottomCropRatio,
@@ -536,7 +660,7 @@ public sealed class PetController
     private void TickActiveClip(double dt)
     {
         if (_activeClipId == null) return;
-        var clip = _clipLibrary.GetClip(_activeClipId);
+        var clip = _clipLibrary.GetClip(_activeClipId, _elapsedSec);
         if (clip == null || clip.Frames.Length == 0)
         {
             OnActiveClipCompleted();
@@ -765,14 +889,13 @@ public sealed class PetController
         _clipHoldingEnd = false;
     }
 
-    private DesktopContourResult ScanCurrentMonitor()
+    private DesktopContourResult ScanCurrentMonitorSync()
     {
         var workArea = DesktopWindowScanner.ToPixelRect(_activeMonitor.WorkingArea);
         bool fgOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
         var windows = _scanner.ScanVisibleWindowsOnMonitor(_activeMonitor, foregroundOnly: fgOnly);
         _motionTracker.Update(windows, _elapsedSec);
 
-        // Gap threshold = slightly larger than visible crawl height so she never squeezes into tiny slits
         double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
         return ContourBuilder.Build(workArea, windows, gapThreshold);
     }
@@ -785,19 +908,25 @@ public sealed class PetController
         State == PetState.DrinkingToast ||
         State == PetState.DrinkingResult;
 
-    private void RefreshDesktopGeometry()
+    private void RefreshDesktopGeometryFromBg()
     {
+        PixelRect workArea;
+        List<TrackedWindow>? windows;
+        bool fsHidden;
+        lock (_bgSync)
+        {
+            if (!_hasPendingDesktopSnapshot || _pendingWindows == null)
+                return;
+            workArea = _pendingWorkArea;
+            windows = _pendingWindows;
+            fsHidden = _pendingFullscreenHidden;
+            _hasPendingDesktopSnapshot = false;
+        }
+
         if (State == PetState.Closing)
             return;
 
-        if (_settings.HideOnFullscreen)
-        {
-            _fullscreenHidden = _scanner.IsFullscreenAppActiveOnMonitor(_activeMonitor);
-        }
-        else
-        {
-            _fullscreenHidden = false;
-        }
+        _fullscreenHidden = _settings.HideOnFullscreen && fsHidden;
 
         if (State == PetState.Dragging)
             return;
@@ -806,7 +935,9 @@ public sealed class PetController
         IntPtr prevHwnd = _attachedHwnd;
         EdgeKind prevEdgeKind = _attachedEdgeKind;
 
-        _contour = ScanCurrentMonitor();
+        _motionTracker.Update(windows, _elapsedSec);
+        double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
+        _contour = ContourBuilder.Build(workArea, windows, gapThreshold);
 
         if (State == PetState.Falling)
             return;
@@ -1274,7 +1405,7 @@ public sealed class PetController
             return;
         }
 
-        _contour = ScanCurrentMonitor();
+        _contour = ScanCurrentMonitorSync();
         var (floorY, loop, seg, loopDist) = ContourBuilder.FindLandingFloorBelow(_contour, _anchorX, _anchorY);
         if (loop != null && seg != null)
         {

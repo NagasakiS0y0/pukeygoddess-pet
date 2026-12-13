@@ -14,6 +14,9 @@ public partial class PetWindow : Window
     private readonly AppSettings _settings;
     private readonly Action<int, int> _showContextMenu;
 
+    /// <summary>Optional mirror sink for LiveCaptureWindow; null in normal mode (zero overhead).</summary>
+    public Action<PetRenderSnapshot>? OnSnapshotRendered { get; set; }
+
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastTickSec;
     private bool _renderingHooked;
@@ -28,6 +31,7 @@ public partial class PetWindow : Window
     private int _lastWinX = int.MinValue;
     private int _lastWinY = int.MinValue;
     private int _lastWinSize = -1;
+    private double _lastResizeSec = -10.0;
 
     public PetWindow(
         PetController controller,
@@ -117,8 +121,29 @@ public partial class PetWindow : Window
             ? Math.Max(snapshot.RenderWidth * 1.30, snapshot.RenderHeight * 2.55)
             : Math.Max(snapshot.RenderWidth, snapshot.RenderHeight) * 4.10;
 
-        int winSizePx = (int)Math.Ceiling(neededPx);
-        if (winSizePx % 2 != 0) winSizePx++;
+        int targetWinSizePx = (int)Math.Ceiling(neededPx);
+        if (targetWinSizePx % 2 != 0) targetWinSizePx++;
+
+        // Avoid reallocating the WPF layered surface on every pixel while dragging HeightSlider:
+        // grow immediately with headroom; shrink only after 220ms settle!
+        int winSizePx = _lastWinSize;
+        if (_lastWinSize < 0)
+        {
+            winSizePx = targetWinSizePx;
+            _lastResizeSec = now;
+        }
+        else if (targetWinSizePx > _lastWinSize)
+        {
+            // Add +48px headroom so rapid upward height drag rarely reallocates
+            winSizePx = targetWinSizePx + 48;
+            if (winSizePx % 2 != 0) winSizePx++;
+            _lastResizeSec = now;
+        }
+        else if (_lastWinSize - targetWinSizePx > 64 && (now - _lastResizeSec) > 0.22)
+        {
+            winSizePx = targetWinSizePx;
+            _lastResizeSec = now;
+        }
 
         int winX = (int)Math.Round(snapshot.AnchorX - winSizePx * 0.5);
         int winY = (int)Math.Round(snapshot.AnchorY - winSizePx * 0.5);
@@ -146,6 +171,7 @@ public partial class PetWindow : Window
         }
 
         CanvasHost.UpdateSnapshot(snapshot);
+        OnSnapshotRendered?.Invoke(snapshot);
     }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
