@@ -3,7 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
-using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace FxePet.Core;
 
@@ -121,31 +121,61 @@ public static class AppUpdater
                 ? redirectUrl
                 : $"https://github.com{redirectUrl}";
 
-            string preferredName = isStandalone
-                ? "pukeygoddess-pet-win-x64-standalone.exe"
-                : "pukeygoddess-pet-win-x64.exe";
+            string[] candidateNames = isStandalone
+                ? new[]
+                {
+                    $"pukeygoddess-pet-{tag}-win-x64-standalone.exe",
+                    $"pukeygoddess-pet-{tag}-standalone.exe",
+                    "pukeygoddess-pet-win-x64-standalone.exe"
+                }
+                : new[]
+                {
+                    $"pukeygoddess-pet-{tag}-win-x64.exe",
+                    $"pukeygoddess-pet-{tag}.exe",
+                    "pukeygoddess-pet-win-x64.exe"
+                };
+
+            string preferredName = candidateNames[0];
             string downloadUrl = $"{ReleasesDownloadBaseUrl}/{Uri.EscapeDataString(tag)}/{preferredName}";
 
             long assetSize = 0;
             if (hasUpdate)
             {
-                // Lightweight HEAD probe on the deterministic release asset URL to fetch exact Content-Length
-                try
+                // Probe versioned asset filename first, falling back to legacy unversioned asset names
+                string? resolvedName = null;
+                string? resolvedUrl = null;
+                bool anyHttpResponse = false;
+
+                foreach (string name in candidateNames)
                 {
-                    using var headReq = new HttpRequestMessage(HttpMethod.Head, downloadUrl);
-                    using var headResp = await DownloadHttp.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead, ct);
-                    if (headResp.IsSuccessStatusCode)
+                    string probeUrl = $"{ReleasesDownloadBaseUrl}/{Uri.EscapeDataString(tag)}/{name}";
+                    try
                     {
-                        assetSize = headResp.Content.Headers.ContentLength ?? 0;
+                        using var headReq = new HttpRequestMessage(HttpMethod.Head, probeUrl);
+                        using var headResp = await DownloadHttp.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead, ct);
+                        anyHttpResponse = true;
+                        if (headResp.IsSuccessStatusCode)
+                        {
+                            resolvedName = name;
+                            resolvedUrl = probeUrl;
+                            assetSize = headResp.Content.Headers.ContentLength ?? 0;
+                            break;
+                        }
                     }
-                    else
+                    catch
                     {
-                        downloadUrl = string.Empty;
+                        // Ignore transient HEAD probe error and try next candidate
                     }
                 }
-                catch
+
+                if (resolvedUrl != null && resolvedName != null)
                 {
-                    // Keep downloadUrl so user can still attempt direct GET download
+                    preferredName = resolvedName;
+                    downloadUrl = resolvedUrl;
+                }
+                else if (anyHttpResponse)
+                {
+                    downloadUrl = string.Empty;
                 }
             }
 
@@ -261,7 +291,8 @@ public static class AppUpdater
 
             if (canSelfReplace && currentExe != null)
             {
-                LaunchSelfReplaceHelper(currentExe, targetFile, Environment.ProcessId);
+                string finalTargetExe = ResolveUpdatedExePath(currentExe, info.LatestTag);
+                LaunchSelfReplaceHelper(currentExe, finalTargetExe, targetFile, Environment.ProcessId);
                 requestImmediateShutdown();
                 return new UpdateDownloadOutcome { Success = true, RestartingToApply = true };
             }
@@ -338,9 +369,34 @@ public static class AppUpdater
         }
     }
 
-    private static void LaunchSelfReplaceHelper(string currentExe, string newExeTemp, int pid)
+    private static string ResolveUpdatedExePath(string currentExe, string latestTag)
     {
-        string backupExe = currentExe + ".old";
+        if (string.IsNullOrWhiteSpace(latestTag))
+            return currentExe;
+
+        string dir = Path.GetDirectoryName(currentExe) ?? string.Empty;
+        string fileName = Path.GetFileName(currentExe);
+        string normalizedTag = latestTag.StartsWith("v", StringComparison.OrdinalIgnoreCase)
+            ? "v" + latestTag[1..]
+            : "v" + latestTag;
+
+        // If the running exe carries a version tag (e.g. pukeygoddess-pet-v1.5.0-win-x64-standalone.exe),
+        // bump the version tag in the filename cleanly during self-update.
+        string updatedFileName = Regex.Replace(
+            fileName,
+            @"-v\d+\.\d+(?:\.\d+)?(?=[-\.])",
+            $"-{normalizedTag}",
+            RegexOptions.IgnoreCase);
+
+        if (string.Equals(updatedFileName, fileName, StringComparison.OrdinalIgnoreCase))
+            return currentExe;
+
+        return Path.Combine(dir, updatedFileName);
+    }
+
+    private static void LaunchSelfReplaceHelper(string oldExe, string targetExe, string newExeTemp, int pid)
+    {
+        string backupExe = targetExe + ".old";
         string scriptPath = Path.Combine(Path.GetTempPath(), $"pukeygoddess_update_{pid}.cmd");
 
         var sb = new StringBuilder();
@@ -348,7 +404,8 @@ public static class AppUpdater
         sb.AppendLine("chcp 65001 >nul");
         sb.AppendLine("setlocal");
         sb.AppendLine($"set \"PID={pid}\"");
-        sb.AppendLine($"set \"TARGET={currentExe}\"");
+        sb.AppendLine($"set \"OLDFILE={oldExe}\"");
+        sb.AppendLine($"set \"TARGET={targetExe}\"");
         sb.AppendLine($"set \"NEWFILE={newExeTemp}\"");
         sb.AppendLine($"set \"BAK={backupExe}\"");
         sb.AppendLine("set /a COUNT=0");
@@ -361,13 +418,14 @@ public static class AppUpdater
         sb.AppendLine("goto waitloop");
         sb.AppendLine(":swap");
         sb.AppendLine("if exist \"%BAK%\" del /f /q \"%BAK%\" >nul 2>&1");
-        sb.AppendLine("move /y \"%TARGET%\" \"%BAK%\" >nul 2>&1");
+        sb.AppendLine("if exist \"%TARGET%\" move /y \"%TARGET%\" \"%BAK%\" >nul 2>&1");
         sb.AppendLine("move /y \"%NEWFILE%\" \"%TARGET%\" >nul 2>&1");
         sb.AppendLine("if errorlevel 1 (");
         sb.AppendLine("  if exist \"%BAK%\" move /y \"%BAK%\" \"%TARGET%\" >nul 2>&1");
         sb.AppendLine("  goto cleanup");
         sb.AppendLine(")");
         sb.AppendLine("if exist \"%BAK%\" del /f /q \"%BAK%\" >nul 2>&1");
+        sb.AppendLine("if /I not \"%OLDFILE%\"==\"%TARGET%\" if exist \"%OLDFILE%\" del /f /q \"%OLDFILE%\" >nul 2>&1");
         sb.AppendLine("start \"\" \"%TARGET%\"");
         sb.AppendLine(":cleanup");
         sb.AppendLine("del /f /q \"%~f0\" >nul 2>&1");

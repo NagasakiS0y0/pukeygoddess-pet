@@ -4,7 +4,7 @@
 ![Framework](https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=flat-square)
 ![License](https://img.shields.io/badge/Code%20License-MIT-green?style=flat-square)
 
-一款基于 **.NET 10 WPF + Win32/DWM** 开发的轻量级 Windows 桌面宠物小工具，主角为游戏《酒鬼女神的酒诡》的女主角**樊醺儿**。
+一款基于 **.NET 10 WPF + Win32/DWM** 开发的轻量级 Windows 桌面宠物小工具，主角为游戏《酒鬼女神的酒诡》的女主角**梵醺儿**。
 
 她能够实时感知桌面上所有可见窗口的几何外轮廓，沿着**桌面空白区最外圈**贴边连续爬行，支持音乐播放联动蹦迪、定时讨酒共饮（三阶段分级动画）、晃动窗口掉落晕眩等丰富互动！
 
@@ -39,8 +39,8 @@
 
 ### 方式一：直接下载（推荐）
 前往本仓库的 **[Releases](../../releases)** 页面下载最新版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
-- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
-- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- **`pukeygoddess-pet-vX.Y.Z-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+- **`pukeygoddess-pet-vX.Y.Z-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 方式二：从源码编译运行
 
@@ -106,4 +106,4 @@ src/FxePet/
 ## ⚖️ 开源协议与版权声明
 
 - **源代码**：本项目的所有源代码采用 [MIT License](./LICENSE) 开源。
-- **美术与角色素材**：本项目中的角色**樊醺儿**形象及 `src/FxePet/Assets/` 下所有衍生动画素材均源自游戏 **《酒鬼女神的酒诡》**，其著作权归游戏原作者/版权方所有。本项目为**非商业性质的同人交流与学习项目**，严禁将相关角色素材用于任何商业用途；如版权方认为存在不妥，请联系移除相关素材。
+- **美术与角色素材**：本项目中的角色**梵醺儿**形象及 `src/FxePet/Assets/` 下所有衍生动画素材均源自游戏 **《酒鬼女神的酒诡》**，其著作权归游戏原作者/版权方所有。本项目为**非商业性质的同人交流与学习项目**，严禁将相关角色素材用于任何商业用途；如版权方认为存在不妥，请联系移除相关素材。

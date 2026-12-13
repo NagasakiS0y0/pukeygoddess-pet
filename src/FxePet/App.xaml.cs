@@ -36,6 +36,12 @@ public partial class App : System.Windows.Application
         }
 
         _settings = AppSettings.Load();
+        if (_settings.StartWithWindows &&
+            !string.Equals(System.IO.Path.GetFileName(Environment.ProcessPath), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Keep Windows autostart registry path synced when a versioned exe self-updates to a new filename
+            _settings.ApplyStartupSetting(true);
+        }
         var scanner = new DesktopWindowScanner();
         _audioSessionFilter = new AudioSessionFilter();
         _beatSyncEngine = new BeatSyncEngine();
