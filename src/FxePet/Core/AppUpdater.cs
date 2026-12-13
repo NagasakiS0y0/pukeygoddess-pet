@@ -36,11 +36,13 @@ public sealed class UpdateDownloadOutcome
 /// </summary>
 public static class AppUpdater
 {
-    public const string ReleasesApiUrl = "https://api.github.com/repos/NagasakiS0y0/pukeygoddess-pet/releases/latest";
+    public const string ReleasesLatestUrl = "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases/latest";
+    public const string ReleasesDownloadBaseUrl = "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases/download";
     public const string ReleasesPageUrl = "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases";
 
-    private static readonly HttpClient ApiHttp = CreateHttpClient(TimeSpan.FromSeconds(12));
-    private static readonly HttpClient DownloadHttp = CreateHttpClient(TimeSpan.FromMinutes(10));
+    // No-auto-redirect client to read GitHub's 302 Location header without touching rate-limited api.github.com!
+    private static readonly HttpClient RedirectProbeHttp = CreateHttpClient(TimeSpan.FromSeconds(12), allowAutoRedirect: false);
+    private static readonly HttpClient DownloadHttp = CreateHttpClient(TimeSpan.FromMinutes(10), allowAutoRedirect: true);
 
     public static Version CurrentVersion
     {
@@ -73,25 +75,35 @@ public static class AppUpdater
         bool isStandalone = IsRunningStandaloneEdition();
         try
         {
-            using var resp = await ApiHttp.GetAsync(ReleasesApiUrl, ct);
-            if (!resp.IsSuccessStatusCode)
+            // Probe https://github.com/.../releases/latest (302 -> .../releases/tag/vX.Y.Z).
+            // Completely avoids api.github.com's 60 req/hr per-IP rate limit (no 403 on shared proxy/campus IPs!).
+            using var req = new HttpRequestMessage(HttpMethod.Head, ReleasesLatestUrl);
+            using var resp = await RedirectProbeHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+            string? redirectUrl = resp.Headers.Location?.ToString();
+            if (string.IsNullOrWhiteSpace(redirectUrl))
+            {
+                // Fallback to GET without redirect if a proxy strips HEAD redirect
+                using var getReq = new HttpRequestMessage(HttpMethod.Get, ReleasesLatestUrl);
+                using var getResp = await RedirectProbeHttp.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead, ct);
+                redirectUrl = getResp.Headers.Location?.ToString();
+            }
+
+            if (string.IsNullOrWhiteSpace(redirectUrl) || !redirectUrl.Contains("/releases/tag/", StringComparison.OrdinalIgnoreCase))
             {
                 return new UpdateCheckResult
                 {
                     Success = false,
                     CurrentVersionText = CurrentVersionTag,
                     IsStandaloneEdition = isStandalone,
-                    ErrorMessage = $"GitHub API 返回状态 {(int)resp.StatusCode}"
+                    ErrorMessage = $"无法获取最新版本信息（状态 {(int)resp.StatusCode}），可点击 Releases 查看"
                 };
             }
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-            var root = doc.RootElement;
-
-            string tag = root.TryGetProperty("tag_name", out var tagEl) ? (tagEl.GetString() ?? string.Empty) : string.Empty;
-            string htmlUrl = root.TryGetProperty("html_url", out var urlEl) ? (urlEl.GetString() ?? ReleasesPageUrl) : ReleasesPageUrl;
-            string body = root.TryGetProperty("body", out var bodyEl) ? (bodyEl.GetString() ?? string.Empty) : string.Empty;
+            int tagPos = redirectUrl.LastIndexOf("/releases/tag/", StringComparison.OrdinalIgnoreCase);
+            string tag = Uri.UnescapeDataString(redirectUrl[(tagPos + "/releases/tag/".Length)..]).Trim().TrimEnd('/');
+            int qIdx = tag.IndexOf('?');
+            if (qIdx >= 0) tag = tag[..qIdx];
 
             if (!TryParseTagVersion(tag, out var latestVer))
             {
@@ -105,31 +117,35 @@ public static class AppUpdater
             }
 
             bool hasUpdate = latestVer > CurrentVersion;
+            string htmlUrl = redirectUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? redirectUrl
+                : $"https://github.com{redirectUrl}";
 
-            // Pick matching asset for current edition
             string preferredName = isStandalone
                 ? "pukeygoddess-pet-win-x64-standalone.exe"
                 : "pukeygoddess-pet-win-x64.exe";
+            string downloadUrl = $"{ReleasesDownloadBaseUrl}/{Uri.EscapeDataString(tag)}/{preferredName}";
 
-            string? matchedName = null;
-            string? matchedUrl = null;
-            long matchedSize = 0;
-
-            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            long assetSize = 0;
+            if (hasUpdate)
             {
-                foreach (var asset in assetsEl.EnumerateArray())
+                // Lightweight HEAD probe on the deterministic release asset URL to fetch exact Content-Length
+                try
                 {
-                    string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
-                    string dl = asset.TryGetProperty("browser_download_url", out var dEl) ? (dEl.GetString() ?? string.Empty) : string.Empty;
-                    long sz = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long parsedSz) ? parsedSz : 0;
-
-                    if (string.Equals(name, preferredName, StringComparison.OrdinalIgnoreCase))
+                    using var headReq = new HttpRequestMessage(HttpMethod.Head, downloadUrl);
+                    using var headResp = await DownloadHttp.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead, ct);
+                    if (headResp.IsSuccessStatusCode)
                     {
-                        matchedName = name;
-                        matchedUrl = dl;
-                        matchedSize = sz;
-                        break;
+                        assetSize = headResp.Content.Headers.ContentLength ?? 0;
                     }
+                    else
+                    {
+                        downloadUrl = string.Empty;
+                    }
+                }
+                catch
+                {
+                    // Keep downloadUrl so user can still attempt direct GET download
                 }
             }
 
@@ -140,10 +156,9 @@ public static class AppUpdater
                 CurrentVersionText = CurrentVersionTag,
                 LatestTag = tag,
                 ReleaseUrl = htmlUrl,
-                ReleaseNotes = body.Trim(),
-                AssetName = matchedName,
-                DownloadUrl = matchedUrl,
-                AssetSizeBytes = matchedSize,
+                AssetName = preferredName,
+                DownloadUrl = string.IsNullOrEmpty(downloadUrl) ? null : downloadUrl,
+                AssetSizeBytes = assetSize,
                 IsStandaloneEdition = isStandalone
             };
         }
@@ -383,11 +398,15 @@ public static class AppUpdater
         return true;
     }
 
-    private static HttpClient CreateHttpClient(TimeSpan timeout)
+    private static HttpClient CreateHttpClient(TimeSpan timeout, bool allowAutoRedirect)
     {
-        var client = new HttpClient { Timeout = timeout };
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = allowAutoRedirect,
+            UseDefaultCredentials = false
+        };
+        var client = new HttpClient(handler) { Timeout = timeout };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"pukeygoddess-pet/{CurrentVersionTag}");
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
 }
