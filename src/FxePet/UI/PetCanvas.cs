@@ -115,17 +115,34 @@ public static class PetSpriteRenderer
         dc.PushTransform(new ScaleTransform(sx, sy, 0, 0));
 
         double cropRatio = Math.Clamp(snapshot.BottomCropRatio, 0.0, 0.60);
-        if (cropRatio > 0.001 && snapshot.ActiveClipId == null)
+        bool isEdgeSeated = snapshot.State != PetState.Falling && snapshot.State != PetState.Dragging;
+        double seatPx = isEdgeSeated ? 1.0 * scaleY : 0.0;
+
+        if (snapshot.ActiveClipId == null && snapshot.State == PetState.Crawling)
         {
-            double visH = h * (1.0 - cropRatio);
-            var drawRect = new Rect(-w * 0.5, -visH, w, h);
-            dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, -visH, w, visH)));
+            // Keep at least a 1% bottom trim so bilinear scaling never fades the cut edge into a bright seam
+            double effectiveCrop = Math.Max(cropRatio, 0.01);
+            double visH = Math.Max(1.0, h * (1.0 - effectiveCrop));
+            double topY = -visH + seatPx;
+            var drawRect = new Rect(-w * 0.5, topY, w, h);
+            dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, topY, w, visH)));
+            DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
+            dc.Pop();
+        }
+        else if (snapshot.ActiveClipId != null && snapshot.State == PetState.MusicDancing)
+        {
+            // Trim ~2px / 1.8% off the flat bottom edge of music clips + seat 1px snug onto DWM borders
+            double trimH = Math.Max(2.0 * scaleY, h * 0.018);
+            double visH = Math.Max(1.0, h - trimH);
+            double topY = -visH + seatPx;
+            var drawRect = new Rect(-w * 0.5, topY, w, h);
+            dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, topY, w, visH)));
             DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
             dc.Pop();
         }
         else
         {
-            var drawRect = new Rect(-w * 0.5, -h, w, h);
+            var drawRect = new Rect(-w * 0.5, -h + seatPx, w, h);
             DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
         }
 

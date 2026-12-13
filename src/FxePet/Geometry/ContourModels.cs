@@ -158,7 +158,53 @@ public sealed class BoundaryLoop
 public sealed class DesktopContourResult
 {
     public PixelRect WorkArea { get; init; }
+    public List<PixelRect> WorkAreas { get; init; } = new();
     public List<BoundaryLoop> Loops { get; init; } = new();
     public List<TrackedWindow> Windows { get; init; } = new();
     public bool IsMaximizedFallback { get; init; }
+
+    public bool ContainsPointInAnyScreen(double x, double y, double margin = 0)
+    {
+        if (WorkAreas.Count == 0)
+            return x >= WorkArea.Left - margin && x <= WorkArea.Right + margin &&
+                   y >= WorkArea.Top - margin && y <= WorkArea.Bottom + margin;
+
+        foreach (var wa in WorkAreas)
+        {
+            if (x >= wa.Left - margin && x <= wa.Right + margin &&
+                y >= wa.Top - margin && y <= wa.Bottom + margin)
+                return true;
+        }
+        return false;
+    }
+
+    public PixelRect GetMonitorWorkAreaForPoint(double x, double y)
+    {
+        if (WorkAreas.Count == 0)
+            return WorkArea;
+
+        foreach (var wa in WorkAreas)
+        {
+            if (wa.Contains(x, y))
+                return wa;
+        }
+
+        // Nearest work area by clamped distance
+        PixelRect best = WorkAreas[0];
+        double bestDistSq = double.MaxValue;
+        foreach (var wa in WorkAreas)
+        {
+            double cx = Math.Clamp(x, wa.Left, wa.Right);
+            double cy = Math.Clamp(y, wa.Top, wa.Bottom);
+            double dx = x - cx;
+            double dy = y - cy;
+            double d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                best = wa;
+            }
+        }
+        return best;
+    }
 }

@@ -15,7 +15,7 @@
 - **多窗口外轮廓 / 焦点窗口贴边爬行**
   - 通过 Win32 / DWM (`DWMWA_EXTENDED_FRAME_BOUNDS`) 精准获取去除阴影后的窗口边界，支持在「**多窗口最外圈**」与「**焦点窗口与屏幕边**」两种爬行范围之间自由切换；
   - 自动封堵挤不下身高的窄缝，支持**转角优化**（绕凸角时底边藏入窗口角内并贴合圆角裁剪）、凹凸拐角平滑转向、随机调头、随机爬行速度（`20~600px/s`）及「**！？区区？！**」区状蠕动模式（幅度与频率独立可调）；
-  - 窗口最大化时自动退化为贴合屏幕工作区四边内侧爬行；支持多显示器拖拽切换与原生 VSync 高刷流畅渲染。
+  - 窗口最大化时自动退化为贴合屏幕工作区四边内侧爬行；支持**多显示器拖拽切换**、**跨多屏无缝漫游**（兼容异形拼接、负坐标与混合 DPI 视觉一致）以及原生 VSync 高刷流畅渲染。
 - **物理跟随、惯性扔出与掉落晕眩互动**
   - 拖动或缩放她所在窗口时实时贴边跟随；
   - 关闭/最小化脚下窗口、或**抓住窗口标题栏快速猛晃**把她晃下来，都会触发自由落体 → 砸到下方窗口顶边或屏幕底边 → Q 弹压扁回弹 + 旋转手绘眩晕星星约 1.6 秒 → 起身继续爬（猛晃掉落带 450ms 防同窗口误接保护）；
@@ -31,7 +31,7 @@
 - **开启 / 关闭仪式、直播模式与黑粉主题设置**
   - 启动播放专属登场动画，退出时播完告别动画后优雅关闭（再次点击退出可立即结束）；
   - 内置**直播模式**：按需弹出独立透明镜像窗 `pukeygoddess-pet Live`，支持 OBS / 直播姬 WGC 窗口采集保留原生透明通道（关闭即销毁，普通模式零开销）；
-  - 黑底樱粉统一视觉风格，支持角色高度（`28~260px`）、底部裁切（`0%~60%`）、桌宠亮度（`30%~140%`）、爬行速度（`20~600px/s`）、喝酒时总是开心、完全鼠标穿透、全屏游戏/视频自动隐藏、开机自启与软件内一键检查 GitHub Releases 更新。
+  - 黑底樱粉统一视觉风格（三大设置分类支持点击折叠），支持角色高度（`28~260px`）、底部裁切（`0%~60%`）、桌宠亮度（`30%~140%`）、爬行速度（`20~600px/s`）、喝酒时总是开心、完全鼠标穿透、全屏游戏/视频自动隐藏、开机自启与软件内一键检查 GitHub Releases 更新。
 
 ---
 
@@ -53,7 +53,7 @@ dotnet run --project src/FxePet/FxePet.csproj
 # 打包轻量单文件 exe（依赖本机 .NET 10 Desktop Runtime）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -p:DebugType=None -o dist
 
-# 打包独立免环境压缩单文件 exe（约 83 MB，无需目标机器安装 .NET）
+# 打包独立免环境压缩单文件 exe（约 74 MB，无需目标机器安装 .NET）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o dist-standalone
 ```
 

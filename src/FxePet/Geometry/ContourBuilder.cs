@@ -1,40 +1,98 @@
 namespace FxePet.Geometry;
 
 /// <summary>
-/// Builds closed rectilinear boundary loops for the empty desktop space:
-///     Empty = WorkArea \ Union(SnappedWindows)
-/// with narrow-gap corridor closing so the pet never squeezes into slits smaller than its height.
+/// Builds closed rectilinear boundary loops for the empty desktop space across one or multiple monitors:
+///     Empty = Union(MonitorWorkAreas) \ Union(SnappedWindows)
+/// Supports negative coordinates, L-shaped/stepped multi-monitor layouts, seam dissolution between
+/// adjacent monitors, narrow-gap corridor closing, and exact outer-union fallback when maximized.
 /// </summary>
 public static class ContourBuilder
 {
     private readonly record struct GridEdge(int X1, int Y1, int X2, int Y2, EdgeKind Kind, IntPtr OwnerHwnd);
+    private static readonly (int Dx, int Dy)[] CardinalDirs = { (1, 0), (-1, 0), (0, 1), (0, -1) };
 
     public static DesktopContourResult Build(
         PixelRect workArea,
         IReadOnlyList<TrackedWindow> windows,
         double gapThresholdPx)
     {
+        return BuildMultiMonitor(new[] { workArea }, windows, gapThresholdPx);
+    }
+
+    public static DesktopContourResult BuildMultiMonitor(
+        IReadOnlyList<PixelRect> workAreas,
+        IReadOnlyList<TrackedWindow> windows,
+        double gapThresholdPx)
+    {
+        if (workAreas.Count == 0)
+        {
+            return new DesktopContourResult();
+        }
+
         int gap = Math.Max(16, (int)Math.Ceiling(gapThresholdPx));
 
-        // 1. Clamp & snap windows that are within gapThreshold of workArea edges
+        // Compute overall virtual bounding box
+        int vLeft = int.MaxValue, vTop = int.MaxValue, vRight = int.MinValue, vBottom = int.MinValue;
+        foreach (var wa in workAreas)
+        {
+            if (wa.Left < vLeft) vLeft = wa.Left;
+            if (wa.Top < vTop) vTop = wa.Top;
+            if (wa.Right > vRight) vRight = wa.Right;
+            if (wa.Bottom > vBottom) vBottom = wa.Bottom;
+        }
+        var virtualBounds = new PixelRect(vLeft, vTop, vRight, vBottom);
+
+        // Precompute which edges of each monitor touch another monitor (internal seams should NOT snap windows!)
+        var outerSnapMask = new (bool SnapL, bool SnapT, bool SnapR, bool SnapB)[workAreas.Count];
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            var a = workAreas[i];
+            bool hasL = false, hasT = false, hasR = false, hasB = false;
+            for (int j = 0; j < workAreas.Count; j++)
+            {
+                if (i == j) continue;
+                var b = workAreas[j];
+                bool vOverlap = b.Bottom > a.Top && b.Top < a.Bottom;
+                bool hOverlap = b.Right > a.Left && b.Left < a.Right;
+                if (vOverlap && Math.Abs(b.Right - a.Left) <= gap) hasL = true;
+                if (vOverlap && Math.Abs(b.Left - a.Right) <= gap) hasR = true;
+                if (hOverlap && Math.Abs(b.Bottom - a.Top) <= gap) hasT = true;
+                if (hOverlap && Math.Abs(b.Top - a.Bottom) <= gap) hasB = true;
+            }
+            outerSnapMask[i] = (!hasL, !hasT, !hasR, !hasB);
+        }
+
+        // 1. Clamp & snap windows per overlapping monitor (only snapping to outer monitor borders)
         var snappedWindows = new List<(IntPtr Hwnd, PixelRect Rect, int ZOrder)>(windows.Count);
         foreach (var w in windows)
         {
-            var inter = w.Rect.Intersect(workArea);
-            if (inter.IsEmpty) continue;
+            for (int i = 0; i < workAreas.Count; i++)
+            {
+                var wa = workAreas[i];
+                var inter = w.Rect.Intersect(wa);
+                if (inter.IsEmpty) continue;
 
-            int l = (inter.Left - workArea.Left) < gap ? workArea.Left : inter.Left;
-            int t = (inter.Top - workArea.Top) < gap ? workArea.Top : inter.Top;
-            int r = (workArea.Right - inter.Right) < gap ? workArea.Right : inter.Right;
-            int b = (workArea.Bottom - inter.Bottom) < gap ? workArea.Bottom : inter.Bottom;
+                var (snapL, snapT, snapR, snapB) = outerSnapMask[i];
+                int l = (snapL && (inter.Left - wa.Left) < gap) ? wa.Left : inter.Left;
+                int t = (snapT && (inter.Top - wa.Top) < gap) ? wa.Top : inter.Top;
+                int r = (snapR && (wa.Right - inter.Right) < gap) ? wa.Right : inter.Right;
+                int b = (snapB && (wa.Bottom - inter.Bottom) < gap) ? wa.Bottom : inter.Bottom;
 
-            snappedWindows.Add((w.Hwnd, new PixelRect(l, t, r, b), w.ZOrder));
+                snappedWindows.Add((w.Hwnd, new PixelRect(l, t, r, b), w.ZOrder));
+            }
         }
 
-        // 2. Coordinate compression
-        var xSet = new SortedSet<int> { workArea.Left, workArea.Right };
-        var ySet = new SortedSet<int> { workArea.Top, workArea.Bottom };
+        // 2. Coordinate compression across all monitor work areas & snapped window pieces
+        var xSet = new SortedSet<int>();
+        var ySet = new SortedSet<int>();
 
+        foreach (var wa in workAreas)
+        {
+            xSet.Add(wa.Left);
+            xSet.Add(wa.Right);
+            ySet.Add(wa.Top);
+            ySet.Add(wa.Bottom);
+        }
         foreach (var (_, rect, _) in snappedWindows)
         {
             xSet.Add(rect.Left);
@@ -50,15 +108,35 @@ public static class ContourBuilder
 
         if (nx <= 0 || ny <= 0)
         {
-            return BuildScreenFallback(workArea, windows);
+            return BuildSingleRectFallback(workAreas[0], workAreas, windows);
         }
 
-        // occupied[ix, iy] = true if covered by a window or closed narrow gap
-        // owner[ix, iy] = topmost window Hwnd covering that cell (or IntPtr.Zero if bridged without owner)
+        // Start with everything SOLID (dead space outside all monitors), then carve out each monitor's WorkArea!
+        var inAnyScreen = new bool[nx, ny];
         var occupied = new bool[nx, ny];
         var owner = new IntPtr[nx, ny];
 
-        // Fill in Z-order (front-to-back) so the topmost window owns overlapping regions
+        for (int ix = 0; ix < nx; ix++)
+            for (int iy = 0; iy < ny; iy++)
+                occupied[ix, iy] = true;
+
+        foreach (var wa in workAreas)
+        {
+            int ix0 = Array.BinarySearch(xs, wa.Left);
+            int ix1 = Array.BinarySearch(xs, wa.Right);
+            int iy0 = Array.BinarySearch(ys, wa.Top);
+            int iy1 = Array.BinarySearch(ys, wa.Bottom);
+            for (int ix = ix0; ix < ix1; ix++)
+            {
+                for (int iy = iy0; iy < iy1; iy++)
+                {
+                    inAnyScreen[ix, iy] = true;
+                    occupied[ix, iy] = false;
+                }
+            }
+        }
+
+        // Stamp visible windows in Z-order (front-to-back)
         foreach (var (hwnd, rect, _) in snappedWindows)
         {
             int ix0 = Array.BinarySearch(xs, rect.Left);
@@ -70,7 +148,7 @@ public static class ContourBuilder
             {
                 for (int iy = iy0; iy < iy1; iy++)
                 {
-                    if (!occupied[ix, iy])
+                    if (inAnyScreen[ix, iy] && !occupied[ix, iy])
                     {
                         occupied[ix, iy] = true;
                         owner[ix, iy] = hwnd;
@@ -84,7 +162,6 @@ public static class ContourBuilder
         {
             bool changed = false;
 
-            // Horizontal corridors
             for (int iy = 0; iy < ny; iy++)
             {
                 int ix = 0;
@@ -93,7 +170,7 @@ public static class ContourBuilder
                     if (occupied[ix, iy]) { ix++; continue; }
                     int start = ix;
                     while (ix < nx && !occupied[ix, iy]) ix++;
-                    int end = ix; // [start, end) is empty
+                    int end = ix;
 
                     int runWidth = xs[end] - xs[start];
                     if (runWidth < gap)
@@ -111,7 +188,6 @@ public static class ContourBuilder
                 }
             }
 
-            // Vertical corridors
             for (int ix = 0; ix < nx; ix++)
             {
                 int iy = 0;
@@ -141,25 +217,42 @@ public static class ContourBuilder
             if (!changed) break;
         }
 
-        // 4. Filter out tiny enclosed empty pockets (both width & height too small to crawl comfortably)
+        // 4. Filter out tiny enclosed empty pockets
         RemoveTinyEmptyComponents(occupied, owner, xs, ys, nx, ny, gap);
 
         // 5. Check if any empty space remains
         bool hasEmpty = false;
         for (int ix = 0; ix < nx && !hasEmpty; ix++)
-        {
             for (int iy = 0; iy < ny; iy++)
-            {
                 if (!occupied[ix, iy]) { hasEmpty = true; break; }
-            }
-        }
 
         if (!hasEmpty)
         {
-            return BuildScreenFallback(workArea, windows);
+            return BuildScreenUnionFallback(virtualBounds, workAreas, xs, ys, inAnyScreen, windows);
         }
 
         // 6. Emit directed unit boundary edges (Empty is always to the RIGHT of forward travel in screen coords)
+        var rawEdges = EmitBoundaryEdges(occupied, owner, nx, ny);
+
+        // 7. Trace closed loops with pinch-vertex disambiguation
+        var loops = TraceLoops(rawEdges, xs, ys);
+        if (loops.Count == 0)
+        {
+            return BuildScreenUnionFallback(virtualBounds, workAreas, xs, ys, inAnyScreen, windows);
+        }
+
+        return new DesktopContourResult
+        {
+            WorkArea = virtualBounds,
+            WorkAreas = workAreas.ToList(),
+            Loops = loops,
+            Windows = windows.ToList(),
+            IsMaximizedFallback = false
+        };
+    }
+
+    private static List<GridEdge> EmitBoundaryEdges(bool[,] occupied, IntPtr[,] owner, int nx, int ny)
+    {
         var rawEdges = new List<GridEdge>();
 
         for (int ix = 0; ix < nx; ix++)
@@ -168,28 +261,28 @@ public static class ContourBuilder
             {
                 if (occupied[ix, iy]) continue;
 
-                // Top boundary of this empty cell -> Ceiling (Solid above, Empty below), forward = Right (+X)
+                // Top boundary -> Ceiling (Solid above, Empty below), forward = Right (+X)
                 if (iy == 0 || occupied[ix, iy - 1])
                 {
                     IntPtr segOwner = iy == 0 ? IntPtr.Zero : owner[ix, iy - 1];
                     rawEdges.Add(new GridEdge(ix, iy, ix + 1, iy, EdgeKind.Ceiling, segOwner));
                 }
 
-                // Bottom boundary of this empty cell -> Floor (Empty above, Solid below), forward = Left (-X)
+                // Bottom boundary -> Floor (Empty above, Solid below), forward = Left (-X)
                 if (iy == ny - 1 || occupied[ix, iy + 1])
                 {
                     IntPtr segOwner = iy == ny - 1 ? IntPtr.Zero : owner[ix, iy + 1];
                     rawEdges.Add(new GridEdge(ix + 1, iy + 1, ix, iy + 1, EdgeKind.Floor, segOwner));
                 }
 
-                // Left boundary of this empty cell -> RightWall (Solid left, Empty right), forward = Up (-Y)
+                // Left boundary -> RightWall (Solid left, Empty right), forward = Up (-Y)
                 if (ix == 0 || occupied[ix - 1, iy])
                 {
                     IntPtr segOwner = ix == 0 ? IntPtr.Zero : owner[ix - 1, iy];
                     rawEdges.Add(new GridEdge(ix, iy + 1, ix, iy, EdgeKind.RightWall, segOwner));
                 }
 
-                // Right boundary of this empty cell -> LeftWall (Empty left, Solid right), forward = Down (+Y)
+                // Right boundary -> LeftWall (Empty left, Solid right), forward = Down (+Y)
                 if (ix == nx - 1 || occupied[ix + 1, iy])
                 {
                     IntPtr segOwner = ix == nx - 1 ? IntPtr.Zero : owner[ix + 1, iy];
@@ -198,23 +291,65 @@ public static class ContourBuilder
             }
         }
 
-        // 7. Trace closed loops with pinch-vertex disambiguation (prefer rightmost turn to hug Empty without crossing)
+        return rawEdges;
+    }
+
+    private static DesktopContourResult BuildScreenUnionFallback(
+        PixelRect virtualBounds,
+        IReadOnlyList<PixelRect> workAreas,
+        int[] xs,
+        int[] ys,
+        bool[,] inAnyScreen,
+        IReadOnlyList<TrackedWindow> windows)
+    {
+        int nx = xs.Length - 1;
+        int ny = ys.Length - 1;
+        var solidOutside = new bool[nx, ny];
+        var zeroOwner = new IntPtr[nx, ny];
+
+        for (int ix = 0; ix < nx; ix++)
+            for (int iy = 0; iy < ny; iy++)
+                solidOutside[ix, iy] = !inAnyScreen[ix, iy];
+
+        var rawEdges = EmitBoundaryEdges(solidOutside, zeroOwner, nx, ny);
         var loops = TraceLoops(rawEdges, xs, ys);
         if (loops.Count == 0)
         {
-            return BuildScreenFallback(workArea, windows);
+            return BuildSingleRectFallback(workAreas[0], workAreas, windows);
         }
 
         return new DesktopContourResult
         {
-            WorkArea = workArea,
+            WorkArea = virtualBounds,
+            WorkAreas = workAreas.ToList(),
             Loops = loops,
             Windows = windows.ToList(),
-            IsMaximizedFallback = false
+            IsMaximizedFallback = true
         };
     }
 
-    private static readonly (int Dx, int Dy)[] CardinalDirs = { (1, 0), (-1, 0), (0, 1), (0, -1) };
+    private static DesktopContourResult BuildSingleRectFallback(
+        PixelRect workArea,
+        IReadOnlyList<PixelRect> workAreas,
+        IReadOnlyList<TrackedWindow> windows)
+    {
+        var segs = new List<BoundarySegment>
+        {
+            new(workArea.Left, workArea.Top, workArea.Right, workArea.Top, EdgeKind.Ceiling, IntPtr.Zero),
+            new(workArea.Right, workArea.Top, workArea.Right, workArea.Bottom, EdgeKind.LeftWall, IntPtr.Zero),
+            new(workArea.Right, workArea.Bottom, workArea.Left, workArea.Bottom, EdgeKind.Floor, IntPtr.Zero),
+            new(workArea.Left, workArea.Bottom, workArea.Left, workArea.Top, EdgeKind.RightWall, IntPtr.Zero)
+        };
+
+        return new DesktopContourResult
+        {
+            WorkArea = workArea,
+            WorkAreas = workAreas.ToList(),
+            Loops = new List<BoundaryLoop> { new(segs) },
+            Windows = windows.ToList(),
+            IsMaximizedFallback = true
+        };
+    }
 
     private static void RemoveTinyEmptyComponents(
         bool[,] occupied,
@@ -270,7 +405,6 @@ public static class ContourBuilder
                     }
                 }
 
-                // If a pocket is tiny in either dimension, fill it so pet isn't trapped in a small hole
                 if ((maxX - minX) < gap || (maxY - minY) < gap)
                 {
                     foreach (var (cx, cy) in cells)
@@ -357,10 +491,6 @@ public static class ContourBuilder
             int outDx = Math.Sign(cand.X2 - cand.X1);
             int outDy = Math.Sign(cand.Y2 - cand.Y1);
 
-            // Screen coords (+X right, +Y down):
-            // Right turn (into Empty, hugging the same empty component): cross = inDx*outDy - inDy*outDx > 0
-            // Straight: dot > 0 && cross == 0
-            // Left turn (around solid corner): cross < 0
             int cross = inDx * outDy - inDy * outDx;
             int dot = inDx * outDx + inDy * outDy;
 
@@ -406,7 +536,6 @@ public static class ContourBuilder
             i = j;
         }
 
-        // Wrap-around merge if last and first have identical kind and owner
         if (segs.Count >= 2 &&
             segs[^1].Kind == segs[0].Kind &&
             segs[^1].OwnerHwnd == segs[0].OwnerHwnd)
@@ -420,30 +549,6 @@ public static class ContourBuilder
         }
 
         return segs;
-    }
-
-    private static DesktopContourResult BuildScreenFallback(PixelRect workArea, IReadOnlyList<TrackedWindow> windows)
-    {
-        // Inner edges of workArea, keeping Empty (the inside of the screen) on the right of forward travel:
-        // Ceiling (top): left -> right
-        // LeftWall (right edge of screen): top -> bottom
-        // Floor (bottom): right -> left
-        // RightWall (left edge of screen): bottom -> top
-        var segs = new List<BoundarySegment>
-        {
-            new(workArea.Left, workArea.Top, workArea.Right, workArea.Top, EdgeKind.Ceiling, IntPtr.Zero),
-            new(workArea.Right, workArea.Top, workArea.Right, workArea.Bottom, EdgeKind.LeftWall, IntPtr.Zero),
-            new(workArea.Right, workArea.Bottom, workArea.Left, workArea.Bottom, EdgeKind.Floor, IntPtr.Zero),
-            new(workArea.Left, workArea.Bottom, workArea.Left, workArea.Top, EdgeKind.RightWall, IntPtr.Zero)
-        };
-
-        return new DesktopContourResult
-        {
-            WorkArea = workArea,
-            Loops = new List<BoundaryLoop> { new(segs) },
-            Windows = windows.ToList(),
-            IsMaximizedFallback = true
-        };
     }
 
     /// <summary>Finds the globally closest point across all loops to (px, py).</summary>
@@ -464,7 +569,6 @@ public static class ContourBuilder
                 var (cx, cy, t, distSq) = seg.ClosestPoint(px, py);
                 double dist = Math.Sqrt(distSq);
 
-                // Small preference bonus for staying on the same edge kind / owner to prevent jitter at corners
                 double penalty = 0;
                 if (preferOwner.HasValue && seg.OwnerHwnd != preferOwner.Value) penalty += 14;
                 if (preferKind.HasValue && seg.Kind != preferKind.Value) penalty += 10;
@@ -483,8 +587,8 @@ public static class ContourBuilder
     }
 
     /// <summary>
-    /// Casts a downward ray from (x, y) to find the highest horizontal floor edge (window top or screen bottom) below the pet.
-    /// Optionally ignores window floors (leaving only screen bottom) or a specific window Hwnd.
+    /// Casts a downward ray from (x, y) to find the highest horizontal floor edge (window top or monitor bottom) below the pet.
+    /// Correctly respects each monitor's own bottom edge on uneven/L-shaped multi-monitor setups!
     /// </summary>
     public static (double FloorY, BoundaryLoop? Loop, BoundarySegment? Segment, double LoopDist) FindLandingFloorBelow(
         DesktopContourResult contour,
@@ -493,7 +597,9 @@ public static class ContourBuilder
         bool ignoreWindowFloors = false,
         IntPtr ignoreHwnd = default)
     {
-        double bestY = contour.WorkArea.Bottom;
+        // Determine the true bottom edge of the monitor containing column x
+        double screenBottomForX = contour.GetMonitorWorkAreaForPoint(x, y).Bottom;
+        double bestY = screenBottomForX;
         BoundaryLoop? bestLoop = null;
         BoundarySegment? bestSeg = null;
         double bestLoopDist = 0;
@@ -513,9 +619,8 @@ public static class ContourBuilder
                 double maxX = Math.Max(seg.X1, seg.X2);
                 double segY = seg.Y1;
 
-                if (x >= minX - 4 && x <= maxX + 4 && segY >= y - 4 && segY <= bestY)
+                if (x >= minX - 4 && x <= maxX + 4 && segY >= y - 4 && segY <= bestY + 1)
                 {
-                    // Prefer the highest floor below y (smallest segY)
                     if (bestSeg == null || segY < bestY)
                     {
                         bestY = segY;

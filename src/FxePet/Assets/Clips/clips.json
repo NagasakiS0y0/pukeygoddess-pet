@@ -406,7 +406,7 @@
     "id": "shake_3",
     "category": "music",
     "frameWidth": 237,
-    "frameHeight": 233,
+    "frameHeight": 228,
     "cols": 6,
     "frameCount": 6,
     "durationsMs": [
@@ -417,7 +417,7 @@
       130,
       120
     ],
-    "heightRatioToStanding": 1.0591,
+    "heightRatioToStanding": 1.0364,
     "beatsPerCycle": 1,
     "accentFrameIndex": 0
   }
