@@ -278,6 +278,14 @@
                         <Slider x:Name="CropSlider" Minimum="0" Maximum="60"
                                 ValueChanged="OnCropChanged" Margin="0,0,0,7" />
 
+                        <!-- Pet Brightness Slider -->
+                        <Grid Margin="0,0,0,2">
+                            <TextBlock Text="桌宠亮度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
+                            <TextBlock x:Name="BrightnessValueText" Text="100%" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                        </Grid>
+                        <Slider x:Name="BrightnessSlider" Minimum="30" Maximum="140"
+                                ValueChanged="OnBrightnessChanged" Margin="0,0,0,7" />
+
                         <!-- Speed Slider + Random Speed Toggle -->
                         <Grid Margin="0,0,0,2">
                             <TextBlock Text="爬行速度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
@@ -448,6 +456,31 @@
                         </StackPanel>
 
                         <CheckBox x:Name="StartupCheck" Content="随 Windows 开机自动启动" Click="OnOptionToggled" />
+
+                        <!-- Version & In-App GitHub Updater -->
+                        <Border Background="#1B1B23" CornerRadius="6" Padding="10,7" Margin="0,8,0,0">
+                            <StackPanel>
+                                <DockPanel LastChildFill="False">
+                                    <TextBlock x:Name="VersionText" Text="当前版本：v1.4.0" Style="{StaticResource LabelStyle}" DockPanel.Dock="Left" />
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button x:Name="OpenReleasesBtn" Content="Releases" Padding="8,2" FontSize="11.5" Margin="0,0,5,0" Click="OnOpenReleasesClick" />
+                                        <Button x:Name="CheckUpdateBtn" Content="检查更新" Padding="8,2" FontSize="11.5" Click="OnCheckUpdateClick" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <StackPanel x:Name="UpdateStatusPanel" Visibility="Collapsed" Margin="0,7,0,0">
+                                    <TextBlock x:Name="UpdateStatusText" Text="" Style="{StaticResource LabelStyle}" TextWrapping="Wrap" FontSize="12" Foreground="#DCDCE4" />
+                                    <Grid x:Name="UpdateProgressRow" Visibility="Collapsed" Margin="0,6,0,0">
+                                        <Border Height="5" CornerRadius="2.5" Background="#343444" />
+                                        <Border x:Name="UpdateProgressFill" Height="5" CornerRadius="2.5" Background="#D96B8C" HorizontalAlignment="Left" Width="0" />
+                                    </Grid>
+                                    <StackPanel x:Name="UpdateActionRow" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed" Margin="0,7,0,0">
+                                        <Button x:Name="DownloadUpdateBtn" Content="下载并更新" Padding="10,3" FontSize="12"
+                                                Background="#D96B8C" BorderBrush="#F08AA9" Click="OnDownloadUpdateClick" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 

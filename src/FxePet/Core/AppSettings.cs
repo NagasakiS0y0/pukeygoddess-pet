@@ -14,6 +14,7 @@ public sealed class AppSettings
 {
     public double PetHeightPx { get; set; } = 72.0;
     public double CrawlBottomCropPercent { get; set; } = 0.0;
+    public double PetBrightnessPercent { get; set; } = 100.0;
     public double CrawlSpeedPxPerSec { get; set; } = 135.0;
     public bool RandomCrawlSpeedEnabled { get; set; } = false;
     public bool WriggleCrawlEnabled { get; set; } = false;
@@ -119,6 +120,7 @@ public sealed class AppSettings
     {
         PetHeightPx = Math.Clamp(PetHeightPx, 28.0, 260.0);
         CrawlBottomCropPercent = Math.Clamp(CrawlBottomCropPercent, 0.0, 60.0);
+        PetBrightnessPercent = Math.Clamp(PetBrightnessPercent, 30.0, 140.0);
         CrawlSpeedPxPerSec = Math.Clamp(CrawlSpeedPxPerSec, 20.0, 600.0);
         WriggleAmplitudePercent = Math.Clamp(WriggleAmplitudePercent, 10.0, 100.0);
         WriggleFrequencyHz = Math.Clamp(WriggleFrequencyHz, 0.5, 5.0);

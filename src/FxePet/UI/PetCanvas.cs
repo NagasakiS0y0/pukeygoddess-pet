@@ -17,6 +17,8 @@ public static class PetSpriteRenderer
     private static readonly BitmapSource[] CrawlFrames = LoadCrawlFrames();
     private static readonly SolidColorBrush StarFillBrush = CreateFrozenBrush(Color.FromRgb(255, 224, 92));
     private static readonly SolidColorBrush StarAltBrush = CreateFrozenBrush(Color.FromRgb(255, 168, 196));
+    private static readonly SolidColorBrush DimBlackBrush = CreateFrozenBrush(Color.FromRgb(0, 0, 0));
+    private static readonly SolidColorBrush LiftWhiteBrush = CreateFrozenBrush(Color.FromRgb(255, 255, 255));
     private static readonly Pen InkOutlinePen = CreateFrozenPen(Color.FromRgb(26, 18, 22), 1.6);
     private static readonly Pen OrbitPen = CreateFrozenPen(Color.FromArgb(150, 255, 232, 130), 1.4, dashed: true);
 
@@ -116,13 +118,15 @@ public static class PetSpriteRenderer
         if (cropRatio > 0.001 && snapshot.ActiveClipId == null)
         {
             double visH = h * (1.0 - cropRatio);
+            var drawRect = new Rect(-w * 0.5, -visH, w, h);
             dc.PushClip(new RectangleGeometry(new Rect(-w * 0.5, -visH, w, visH)));
-            dc.DrawImage(frame, new Rect(-w * 0.5, -visH, w, h));
+            DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
             dc.Pop();
         }
         else
         {
-            dc.DrawImage(frame, new Rect(-w * 0.5, -h, w, h));
+            var drawRect = new Rect(-w * 0.5, -h, w, h);
+            DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
         }
 
         dc.Pop(); // Scale
@@ -137,6 +141,40 @@ public static class PetSpriteRenderer
         if (snapshot.DizzyIntensity > 0.01)
         {
             DrawDizzyStars(dc, anchorLocalX, anchorLocalY - h * 1.12, w, h, snapshot.DizzyPhaseRad, snapshot.DizzyIntensity);
+        }
+    }
+
+    /// <summary>
+    /// Hardware-composited brightness adjustment using the sprite's own alpha as an OpacityMask.
+    /// Zero extra bitmap allocations, preserves 100% click-through transparent pixels, zero cost at 1.0.
+    /// </summary>
+    private static void DrawImageWithBrightness(DrawingContext dc, BitmapSource frame, Rect rect, double brightness)
+    {
+        dc.DrawImage(frame, rect);
+
+        if (Math.Abs(brightness - 1.0) <= 0.005)
+            return;
+
+        var mask = new ImageBrush(frame) { Stretch = Stretch.Fill };
+        mask.Freeze();
+
+        if (brightness < 1.0)
+        {
+            double dimAlpha = Math.Clamp(1.0 - brightness, 0.0, 0.75);
+            dc.PushOpacityMask(mask);
+            dc.PushOpacity(dimAlpha);
+            dc.DrawRectangle(DimBlackBrush, null, rect);
+            dc.Pop();
+            dc.Pop();
+        }
+        else
+        {
+            double liftAlpha = Math.Clamp((brightness - 1.0) * 0.65, 0.0, 0.45);
+            dc.PushOpacityMask(mask);
+            dc.PushOpacity(liftAlpha);
+            dc.DrawRectangle(LiftWhiteBrush, null, rect);
+            dc.Pop();
+            dc.Pop();
         }
     }
 
@@ -271,6 +309,7 @@ public sealed class PetCanvas : FrameworkElement
         if (Math.Abs(a.RenderWidth - b.RenderWidth) > 0.05 ||
             Math.Abs(a.RenderHeight - b.RenderHeight) > 0.05 ||
             Math.Abs(a.BottomCropRatio - b.BottomCropRatio) > 0.001 ||
+            Math.Abs(a.Brightness - b.Brightness) > 0.005 ||
             Math.Abs(a.RotationDeg - b.RotationDeg) > 0.05 ||
             Math.Abs(a.SquashX - b.SquashX) > 0.002 ||
             Math.Abs(a.SquashY - b.SquashY) > 0.002 ||

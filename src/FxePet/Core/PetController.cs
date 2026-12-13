@@ -32,6 +32,7 @@ public sealed class PetRenderSnapshot
     public double RenderWidth { get; init; }
     public double RenderHeight { get; init; }
     public double BottomCropRatio { get; init; }
+    public double Brightness { get; init; } = 1.0;
     public double RotationDeg { get; init; }
     public bool FlipHorizontal { get; init; }
     public double SquashX { get; init; } = 1.0;
@@ -643,6 +644,7 @@ public sealed class PetController
             RenderWidth = renderW,
             RenderHeight = renderH,
             BottomCropRatio = bottomCropRatio,
+            Brightness = Math.Clamp(_settings.PetBrightnessPercent / 100.0, 0.30, 1.40),
             RotationDeg = _visualRotationDeg,
             FlipHorizontal = flipH,
             SquashX = _squashX,

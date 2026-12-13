@@ -16,8 +16,11 @@ public partial class SettingsWindow : Window
     private readonly Func<List<AudioSessionApp>> _getAudioApps;
     private readonly Action _onSettingsChanged;
     private readonly Action _onThirstyIntervalChanged;
+    private readonly Action _onImmediateShutdown;
     private readonly DispatcherTimer _bpmRefreshTimer;
     private readonly DispatcherTimer _debouncedSaveTimer;
+    private CancellationTokenSource? _updateCts;
+    private UpdateCheckResult? _latestUpdateResult;
     private bool _initializing = true;
     private bool _pendingSave;
 
@@ -27,7 +30,8 @@ public partial class SettingsWindow : Window
         Func<string?> getActiveAudioApp,
         Func<List<AudioSessionApp>> getAudioApps,
         Action onSettingsChanged,
-        Action onThirstyIntervalChanged)
+        Action onThirstyIntervalChanged,
+        Action onImmediateShutdown)
     {
         InitializeComponent();
         _settings = settings;
@@ -36,6 +40,7 @@ public partial class SettingsWindow : Window
         _getAudioApps = getAudioApps;
         _onSettingsChanged = onSettingsChanged;
         _onThirstyIntervalChanged = onThirstyIntervalChanged;
+        _onImmediateShutdown = onImmediateShutdown;
 
         SourceInitialized += (_, _) =>
         {
@@ -63,8 +68,11 @@ public partial class SettingsWindow : Window
         {
             _bpmRefreshTimer.Stop();
             _debouncedSaveTimer.Stop();
+            _updateCts?.Cancel();
+            _updateCts?.Dispose();
             FlushPendingSave();
         };
+        VersionText.Text = $"当前版本：{AppUpdater.CurrentVersionTag}";
         UpdateLiveBpmText();
     }
 
@@ -123,6 +131,9 @@ public partial class SettingsWindow : Window
 
         CropSlider.Value = _settings.CrawlBottomCropPercent;
         CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
+
+        BrightnessSlider.Value = _settings.PetBrightnessPercent;
+        BrightnessValueText.Text = $"{(int)Math.Round(_settings.PetBrightnessPercent)}%";
 
         SpeedSlider.Value = _settings.CrawlSpeedPxPerSec;
         SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
@@ -290,6 +301,14 @@ public partial class SettingsWindow : Window
         ScheduleDebouncedSave();
     }
 
+    private void OnBrightnessChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        _settings.PetBrightnessPercent = Math.Round(BrightnessSlider.Value);
+        BrightnessValueText.Text = $"{(int)_settings.PetBrightnessPercent}%";
+        ScheduleDebouncedSave();
+    }
+
     private void OnSpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_initializing) return;
@@ -382,6 +401,7 @@ public partial class SettingsWindow : Window
     {
         _settings.PetHeightPx = 72.0;
         _settings.CrawlBottomCropPercent = 0.0;
+        _settings.PetBrightnessPercent = 100.0;
         _settings.CrawlSpeedPxPerSec = 135.0;
         _settings.RandomCrawlSpeedEnabled = false;
         _settings.WriggleCrawlEnabled = false;
@@ -411,6 +431,99 @@ public partial class SettingsWindow : Window
         }
         _onThirstyIntervalChanged();
         _onSettingsChanged();
+    }
+
+    private void OnOpenReleasesClick(object sender, RoutedEventArgs e)
+    {
+        AppUpdater.OpenReleasesPage(_latestUpdateResult?.ReleaseUrl);
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        _updateCts?.Cancel();
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "检查中...";
+        UpdateStatusPanel.Visibility = Visibility.Visible;
+        UpdateProgressRow.Visibility = Visibility.Collapsed;
+        UpdateActionRow.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = "正在连接 GitHub Releases...";
+
+        var result = await AppUpdater.CheckForUpdateAsync(_updateCts.Token);
+        _latestUpdateResult = result;
+
+        CheckUpdateBtn.IsEnabled = true;
+        CheckUpdateBtn.Content = "检查更新";
+
+        if (!result.Success)
+        {
+            UpdateStatusText.Text = result.ErrorMessage ?? "检查更新失败，请点击 Releases 手动查看。";
+            return;
+        }
+
+        if (!result.HasUpdate)
+        {
+            UpdateStatusText.Text = $"已是最新版本（GitHub 最新：{result.LatestTag}）";
+            return;
+        }
+
+        string sizeStr = result.AssetSizeBytes > 0
+            ? $"（约 {result.AssetSizeBytes / 1024.0 / 1024.0:0.0} MB）"
+            : string.Empty;
+        string editionStr = result.IsStandaloneEdition ? "standalone 独立版" : "轻量版";
+        UpdateStatusText.Text = $"发现新版本 {result.LatestTag} · 将匹配{editionStr}{sizeStr}";
+
+        if (!string.IsNullOrWhiteSpace(result.DownloadUrl))
+        {
+            DownloadUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.Content = "下载并更新";
+            UpdateActionRow.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void OnDownloadUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_latestUpdateResult == null) return;
+
+        _updateCts?.Cancel();
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+
+        CheckUpdateBtn.IsEnabled = false;
+        DownloadUpdateBtn.IsEnabled = false;
+        DownloadUpdateBtn.Content = "下载中...";
+        UpdateProgressRow.Visibility = Visibility.Visible;
+        UpdateProgressFill.Width = 0;
+
+        var progress = new Progress<double>(ratio =>
+        {
+            double trackWidth = UpdateProgressRow.ActualWidth > 10 ? UpdateProgressRow.ActualWidth : 300;
+            UpdateProgressFill.Width = trackWidth * Math.Clamp(ratio, 0.0, 1.0);
+            UpdateStatusText.Text = $"正在下载 {_latestUpdateResult.LatestTag} ... {ratio:P0}";
+        });
+
+        var outcome = await AppUpdater.DownloadAndApplyUpdateAsync(
+            _latestUpdateResult,
+            progress,
+            requestImmediateShutdown: () => Dispatcher.BeginInvoke(_onImmediateShutdown),
+            _updateCts.Token);
+
+        if (!outcome.Success)
+        {
+            CheckUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.Content = "重试下载";
+            UpdateStatusText.Text = outcome.ErrorMessage ?? "下载失败，请点击 Releases 手动下载。";
+        }
+        else if (!outcome.RestartingToApply)
+        {
+            CheckUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.IsEnabled = false;
+            DownloadUpdateBtn.Content = "已下载";
+            UpdateStatusText.Text = $"已下载到：{outcome.SavedFilePath}";
+        }
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e)
