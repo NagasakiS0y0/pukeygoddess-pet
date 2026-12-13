@@ -3,48 +3,123 @@ import Foundation
 import CoreMedia
 import CoreGraphics
 
+import Accelerate
+
+// Swift port of the tempo histogram and phase comb in Native/BeatSyncEngine.cs.
+// Time is measured in sample hops so callback scheduling jitter cannot shift the beat.
 struct Pulse {
-    var history=[Double]()
-    var previous=0.0, bpm=0.0, phase=0.0, energetic=0, quiet=0
-    var active=false, hits=[Int](), tick=0
-    // One sample per 10 ms. Correlate positive energy changes over eight seconds.
-    mutating func push(_ level:Double) {
+    private var history=[Double](), recent=[Double]()
+    private var votes=Array(repeating:0.0,count:165)
+    private var weight=0.0, previous=0.0, energetic=0, quiet=0, estimates=0, mismatch=0
+    private var hits=[Int](), tick=0, correction=0.0
+    private(set) var bpm=0.0, phase=0.0, active=false
+
+    mutating func push(_ level:Double, flux:Double?=nil, rate:Double=100) {
         tick+=1
         let onset=max(0,level-previous)
-        if onset>0.0006 && onset>previous*0.32 && tick-(hits.last ?? -100)>14 {
-            hits.append(tick)
-            if hits.count>12 { hits.removeFirst() }
-        }
-        hits.removeAll{tick-$0>300}
         previous=level
-        history.append(onset)
-        if history.count>800 { history.removeFirst() }
+        if onset>0.0006 && onset>(level-onset)*0.32 && tick-(hits.last ?? -100)>14 {
+            hits.append(tick)
+        }
+        hits.removeAll{tick-$0>Int(rate*3)}
         if level>0.001 {
             energetic=min(120,energetic+1); quiet=0
         } else { quiet+=1; energetic=max(0,energetic-1) }
-        if energetic>=85 || (hits.count>=4 && tick-(hits.last ?? 0)<20) { active=true }
-        if quiet>140 { active=false; bpm=0; history.removeAll(); hits.removeAll(); return }
-        phase+=bpm/6000
-        guard history.count>=235, onset>0.00045,
-              onset >= (history.suffix(25).max() ?? 0) else { return }
-        var best=0.16, lag=0
-        for k in 33...100 {
-            var sum=0.0, power=0.0, old=0.0
-            for i in k..<history.count {
-                let v=history[i], u=history[i-k]
-                let smoothed=max(u,max(history[max(0,i-k-1)],history[i-k+1])*0.78)
-                sum+=v*smoothed; power+=v*v; old+=u*u
+        if energetic>=80 || hits.count>=4 { active=true }
+        if quiet>Int(0.75*rate) {
+            if !history.isEmpty {
+                history.removeAll(); recent.removeAll(); hits.removeAll()
+                votes=Array(repeating:0,count:165); weight=0; mismatch=0
+                bpm=0; phase=0; correction=0; estimates=0
             }
-            let score=sum/sqrt(max(1e-14,power*old))*(1-0.001*abs(Double(k)-50))
-            if score>best { best=score; lag=k }
+            if quiet>Int(1.4*rate) { active=false }
+            return
         }
-        if lag>0 {
-            let target=6000/Double(lag)
-            if abs(target-bpm)>6 { bpm=target }
-            else { bpm+=0.2*(target-bpm); phase+=0.15*(phase.rounded()-phase) }
+        let adjust=correction*0.1
+        phase+=bpm/(60*rate)+adjust
+        correction-=adjust
+        let raw=flux ?? onset
+        recent.append(raw)
+        if recent.count>28 { recent.removeFirst() }
+        history.append(max(0,raw-1.15*recent.reduce(0,+)/Double(recent.count)))
+        if history.count>560 { history.removeFirst() }
+        estimates+=1
+        guard estimates>=30, history.count>=210 else { return }
+        estimates=0
+        estimate(rate)
+    }
+
+    private mutating func estimate(_ rate:Double) {
+        let n=history.count
+        // Cache each integer autocorrelation lag shared by multiple half-BPM bins.
+        var cache=[Int:Double]()
+        func correlation(_ delay:Double)->Double {
+            let d=Int(delay.rounded())
+            guard d>1 && d<n-20 else { return 0 }
+            if let v=cache[d] { return v }
+            var sum=0.0
+            for i in d..<n { sum+=history[i]*history[i-d] }
+            let v=sum/Double(n-d)
+            cache[d]=v
+            return v
         }
+        var scores=Array(repeating:0.0,count:votes.count)
+        for i in scores.indices {
+            let tempo=76+Double(i)*0.5
+            let lag=rate*60/tempo
+            let prior=log(tempo/118)/0.48
+            let score=correlation(lag)+0.72*correlation(2*lag)+0.45*correlation(3*lag)
+            scores[i]=score*(0.76+0.24*exp(-0.5*prior*prior))
+        }
+        let peak=scores.max()!
+        let mean=scores.reduce(0,+)/Double(scores.count)
+        guard mean>1e-10, peak>mean else { return }
+        let confidence=min(1,max(0,(peak/mean-1.32)/1.45))
+        let candidate=76+Double(scores.firstIndex(of:peak)!)*0.5
+        if bpm>0 && confidence>=0.42 && abs(candidate-bpm)>5 {
+            mismatch+=1
+            if mismatch>=8 {
+                votes=Array(repeating:0,count:165); weight=0; bpm=0; mismatch=0
+            }
+        } else { mismatch=0 }
+        guard confidence>=0.22 else { return }
+        for i in votes.indices {
+            let v=max(0,(scores[i]-mean)/(peak-mean))
+            votes[i]=votes[i]*0.985+v*v*confidence
+        }
+        weight=weight*0.985+confidence
+        let winner=votes.max()!
+        guard weight>=1.25, winner*Double(votes.count)>3.575*votes.reduce(0,+) else { return }
+        let k=votes.firstIndex(of:winner)!
+        var offset=0.0
+        if k>0 && k+1<votes.count {
+            let left=votes[k-1], right=votes[k+1]
+            let curvature=left-2*winner+right
+            if abs(curvature)>1e-9 { offset=max(-0.5,min(0.5,0.5*(left-right)/curvature)) }
+        }
+        let exact=76+(Double(k)+offset)*0.5
+        let initial=bpm==0
+        bpm=initial ? exact:bpm+(exact-bpm)*(abs(exact-bpm)<=2.5 ? 0.12:0.22)
+        let period=rate*60/bpm
+        var best=0.0, measured=0.0
+        for p in 0..<Int(period.rounded()) {
+            var score=0.0, w=1.0
+            for m in 0..<8 {
+                let j=n-1-p-Int((Double(m)*period).rounded())
+                if j<0 { break }
+                var value=history[j]
+                if j>0 { value+=0.35*history[j-1] }
+                if j+1<n { value+=0.35*history[j+1] }
+                score+=w*value; w*=0.84
+            }
+            if score>best { best=score; measured=Double(p)/period }
+        }
+        let error=measured-phase
+        if initial { phase=measured; correction=0 }
+        else { correction=0.24*(error-error.rounded()) }
     }
 }
+
 final class Music: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream:SCStream?
     private let queue=DispatchQueue(label:"pet.audio")
@@ -171,9 +246,41 @@ final class Music: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
-struct PCMAnalyzer {
-    var pulse=Pulse(), count=0, sum=0.0, bass=0.0, low=0.0
-    mutating func consume(_ list:UnsafeMutableAudioBufferListPointer, frames:Int,format:AudioStreamBasicDescription) {
+final class PCMAnalyzer {
+    var pulse=Pulse()
+    private let plan=vDSP_DFT_zop_CreateSetupD(nil,1024,.FORWARD)
+    private let hann=(0..<1024).map { 0.5-0.5*cos(2*Double.pi*Double($0)/1023) }
+    private var ring=[Double](repeating:0,count:1024), index=0, energy=0.0
+    private var input=[Double](repeating:0,count:1024), zeros=[Double](repeating:0,count:1024)
+    private var real=[Double](repeating:0,count:1024), imag=[Double](repeating:0,count:1024)
+    private var last=[Double](repeating:0,count:512), sampleRate=0.0
+    deinit { if let plan { vDSP_DFT_DestroySetupD(plan) } }
+
+    func feed(_ mix:[Double], rate:Double) {
+        if rate != sampleRate {
+            sampleRate=rate; pulse=Pulse(); index=0; energy=0
+            ring=Array(repeating:0,count:1024); last=Array(repeating:0,count:512)
+        }
+        for v in mix {
+            ring[index]=v; index=(index+1)&1023; energy+=v*v
+            guard index%512==0 else { continue }
+            let rms=sqrt(energy/512)
+            energy=0
+            guard let plan else { pulse.push(rms,rate:rate/512); continue }
+            for i in 0..<1024 { input[i]=ring[(index+i)&1023]*hann[i] }
+            vDSP_DFT_ExecuteD(plan,input,zeros,&real,&imag)
+            var flux=0.0
+            for k in 1...min(511,max(1,Int(7500*1024/rate))) {
+                let mag=log1p(12*hypot(real[k],imag[k]))
+                let hz=Double(k)*rate/1024
+                let weight=hz<=180 ? 2.8:(hz<=500 ? 1.4:(hz>=1800 ? 0.55:0.4))
+                flux+=max(0,mag-last[k])*weight
+                last[k]=mag
+            }
+            pulse.push(rms,flux:flux,rate:rate/512)
+        }
+    }
+    func consume(_ list:UnsafeMutableAudioBufferListPointer, frames:Int,format:AudioStreamBasicDescription) {
         let rate=format.mSampleRate
         guard rate>0, frames>0 else { return }
         let channels=list.reduce(0){$0+Int($1.mNumberChannels)}
@@ -194,14 +301,6 @@ struct PCMAnalyzer {
                 mix[i/stride]+=v/Double(channels)
             }
         }
-        let alpha=1-exp(-2*Double.pi*180/rate)
-        for v in mix {
-            low+=alpha*(v-low)
-            sum+=v*v; bass+=low*low; count+=1
-            if count>=Int((rate/100).rounded()) {
-                pulse.push(sqrt(sum/Double(count))+1.8*sqrt(bass/Double(count)))
-                count=0; sum=0; bass=0
-            }
-        }
+        feed(mix,rate:rate)
     }
 }

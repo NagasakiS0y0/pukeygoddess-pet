@@ -11,7 +11,7 @@ enum AppUpdater {
     static let releasesPageURL = URL(string: "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases")!
 
     static var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
     }
 
     /// Manual-only check against GitHub's public Releases HTML page, avoiding api.github.com 403 rate limits.

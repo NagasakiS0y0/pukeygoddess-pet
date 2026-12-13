@@ -1,7 +1,38 @@
 import Foundation
 import CoreGraphics
 @main struct Checks {
+    static func checkTempo(rate:Double) {
+        let analyzer=PCMAnalyzer()
+        func play(_ tempo:Double, _ seconds:Int, fill:Bool=false) {
+            let period=60/tempo
+            var block=[Double]()
+            for i in 0..<Int(rate)*seconds {
+                let t=Double(i)/rate
+                let u=t.truncatingRemainder(dividingBy:period)
+                let kick=0.4*sin(2*Double.pi*95*u)*exp(-32*u)
+                let extra=fill ? 0.28*sin(2*Double.pi*410*t)*exp(-40*t.truncatingRemainder(dividingBy:0.18)):0
+                block.append(kick+extra+0.008*sin(2*Double.pi*660*t))
+                if block.count==1024 { analyzer.feed(block,rate:rate); block.removeAll(keepingCapacity:true) }
+            }
+            analyzer.feed(block,rate:rate)
+            print(rate,tempo,analyzer.pulse.bpm,analyzer.pulse.phase)
+        }
+        play(123.5,12)
+        precondition(abs(analyzer.pulse.bpm-123.5)<1)
+        let phase=analyzer.pulse.phase-12*123.5/60
+        precondition(abs(phase-phase.rounded())<0.10)
+        play(123.5,1,fill:true)
+        precondition(abs(analyzer.pulse.bpm-123.5)<1)
+        play(96,13)
+        precondition(abs(analyzer.pulse.bpm-96)<1)
+        analyzer.feed(Array(repeating:0,count:Int(rate)),rate:rate)
+        precondition(analyzer.pulse.bpm==0)
+        play(144,8)
+        precondition(abs(analyzer.pulse.bpm-144)<1)
+    }
     static func main() {
+        checkTempo(rate:48000)
+        checkTempo(rate:44100)
         for area in [CGRect(x:3,y:90,width:1434,height:770),CGRect(x:90,y:3,width:1347,height:857),CGRect(x:-1440,y:-100,width:1350,height:857)] {
             for h in [28.0,100,260] {
                 for crop in [0.0,0.6] {
