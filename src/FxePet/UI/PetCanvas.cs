@@ -17,6 +17,7 @@ public sealed class PetCanvas : FrameworkElement
     private readonly BitmapSource[] _crawlFrames;
     private ClipLibrary? _clipLibrary;
     private PetRenderSnapshot? _snapshot;
+    private PetRenderSnapshot? _lastRendered;
 
     private static readonly SolidColorBrush StarFillBrush = CreateFrozenBrush(Color.FromRgb(255, 224, 92));
     private static readonly SolidColorBrush StarAltBrush = CreateFrozenBrush(Color.FromRgb(255, 168, 196));
@@ -49,7 +50,49 @@ public sealed class PetCanvas : FrameworkElement
     public void UpdateSnapshot(PetRenderSnapshot snapshot)
     {
         _snapshot = snapshot;
-        InvalidateVisual();
+        if (NeedsVisualRedraw(snapshot, _lastRendered))
+        {
+            _lastRendered = snapshot;
+            InvalidateVisual();
+        }
+    }
+
+    private static bool NeedsVisualRedraw(PetRenderSnapshot a, PetRenderSnapshot? b)
+    {
+        if (b == null) return true;
+        if (a.Visible != b.Visible ||
+            a.FrameIndex != b.FrameIndex ||
+            a.ActiveClipId != b.ActiveClipId ||
+            a.FlipHorizontal != b.FlipHorizontal ||
+            a.State != b.State)
+            return true;
+
+        if (Math.Abs(a.RenderWidth - b.RenderWidth) > 0.05 ||
+            Math.Abs(a.RenderHeight - b.RenderHeight) > 0.05 ||
+            Math.Abs(a.BottomCropRatio - b.BottomCropRatio) > 0.001 ||
+            Math.Abs(a.RotationDeg - b.RotationDeg) > 0.05 ||
+            Math.Abs(a.SquashX - b.SquashX) > 0.002 ||
+            Math.Abs(a.SquashY - b.SquashY) > 0.002 ||
+            Math.Abs(a.DizzyIntensity - b.DizzyIntensity) > 0.005 ||
+            (a.DizzyIntensity > 0.01 && Math.Abs(a.DizzyPhaseRad - b.DizzyPhaseRad) > 0.02))
+            return true;
+
+        // Convex corner clip mask depends on relative (Vertex - Anchor) offset
+        if (a.CornerMask.HasValue != b.CornerMask.HasValue)
+            return true;
+        if (a.CornerMask.HasValue && b.CornerMask.HasValue)
+        {
+            var ca = a.CornerMask.Value;
+            var cb = b.CornerMask.Value;
+            if (Math.Abs((ca.VertexX - a.AnchorX) - (cb.VertexX - b.AnchorX)) > 0.25 ||
+                Math.Abs((ca.VertexY - a.AnchorY) - (cb.VertexY - b.AnchorY)) > 0.25 ||
+                ca.SolidDirX != cb.SolidDirX ||
+                ca.SolidDirY != cb.SolidDirY)
+                return true;
+        }
+
+        // Pure straight-line translation with identical sprite visual: DWM moves the window at native Hz without redrawing!
+        return false;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -70,6 +113,29 @@ public sealed class PetCanvas : FrameworkElement
         BitmapSource? frame = ResolveFrame(_snapshot);
         if (frame == null)
             return;
+
+        // Exclude the solid window corner quadrant when rounding a protruding convex corner,
+        // so her flat base stays cleanly hidden behind the window corner instead of floating outside.
+        bool pushedCornerClip = false;
+        if (_snapshot.CornerMask is ConvexCornerMask cm && _snapshot.ActiveClipId == null)
+        {
+            double vx = cx + (cm.VertexX - _snapshot.AnchorX) / dpiX;
+            double vy = cy + (cm.VertexY - _snapshot.AnchorY) / dpiY;
+
+            double rx0 = cm.SolidDirX < 0 ? 0.0 : vx;
+            double rx1 = cm.SolidDirX < 0 ? vx : ActualWidth;
+            double ry0 = cm.SolidDirY < 0 ? 0.0 : vy;
+            double ry1 = cm.SolidDirY < 0 ? vy : ActualHeight;
+
+            if (rx1 > rx0 + 0.5 && ry1 > ry0 + 0.5)
+            {
+                var fullGeo = new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight));
+                var solidGeo = new RectangleGeometry(new Rect(rx0, ry0, rx1 - rx0, ry1 - ry0), 6.0, 6.0);
+                var excludeClip = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeo, solidGeo);
+                dc.PushClip(excludeClip);
+                pushedCornerClip = true;
+            }
+        }
 
         // 1. Draw Fan Xun'er sprite anchored at bottom-center (cx, cy)
         dc.PushTransform(new TranslateTransform(cx, cy));
@@ -104,6 +170,11 @@ public sealed class PetCanvas : FrameworkElement
         dc.Pop(); // Scale
         dc.Pop(); // Rotate
         dc.Pop(); // Translate
+
+        if (pushedCornerClip)
+        {
+            dc.Pop(); // Convex corner exclude clip
+        }
 
         // 2. Draw hand-drawn spinning dizzy halo & stars when dazed after landing
         if (_snapshot.DizzyIntensity > 0.01)

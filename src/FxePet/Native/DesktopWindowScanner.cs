@@ -27,6 +27,7 @@ public sealed class DesktopWindowScanner
     };
 
     private readonly uint _currentPid = (uint)Environment.ProcessId;
+    private IntPtr _lastExternalForegroundHwnd = IntPtr.Zero;
 
     public Screen GetMonitorForPoint(int x, int y)
     {
@@ -41,9 +42,15 @@ public sealed class DesktopWindowScanner
     public static PixelRect ToPixelRect(System.Drawing.Rectangle r)
         => new(r.Left, r.Top, r.Right, r.Bottom);
 
-    public List<TrackedWindow> ScanVisibleWindowsOnMonitor(Screen monitor)
+    public List<TrackedWindow> ScanVisibleWindowsOnMonitor(Screen monitor, bool foregroundOnly = false)
     {
         var workArea = ToPixelRect(monitor.WorkingArea);
+
+        if (foregroundOnly)
+        {
+            return ScanForegroundWindowOnMonitor(workArea);
+        }
+
         var result = new List<TrackedWindow>();
         int zOrder = 0;
 
@@ -55,6 +62,47 @@ public sealed class DesktopWindowScanner
             }
             return true;
         }, IntPtr.Zero);
+
+        return result;
+    }
+
+    public bool IsWindowStillOpenAndVisible(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        return Win32Api.IsWindowVisible(hWnd) &&
+               !Win32Api.IsIconic(hWnd) &&
+               !Win32Api.IsWindowCloaked(hWnd);
+    }
+
+    private List<TrackedWindow> ScanForegroundWindowOnMonitor(PixelRect workArea)
+    {
+        var result = new List<TrackedWindow>(1);
+        IntPtr fg = Win32Api.GetForegroundWindow();
+
+        if (fg != IntPtr.Zero)
+        {
+            Win32Api.GetWindowThreadProcessId(fg, out uint pid);
+            if (pid != _currentPid)
+            {
+                string cls = Win32Api.GetClassNameString(fg);
+                if (ExcludedClasses.Contains(cls))
+                {
+                    // Clicked desktop / taskbar -> no active app window, crawl screen edges
+                    _lastExternalForegroundHwnd = IntPtr.Zero;
+                }
+                else
+                {
+                    _lastExternalForegroundHwnd = fg;
+                }
+            }
+            // If pid == _currentPid (e.g., user opened our SettingsWindow), keep _lastExternalForegroundHwnd!
+        }
+
+        if (_lastExternalForegroundHwnd != IntPtr.Zero &&
+            ShouldIncludeWindow(_lastExternalForegroundHwnd, workArea, out var rect, out bool isMaximized))
+        {
+            result.Add(new TrackedWindow(_lastExternalForegroundHwnd, rect, isMaximized, 0));
+        }
 
         return result;
     }

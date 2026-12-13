@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Threading;
+using System.Windows.Media;
 
 namespace FxePet.UI;
 
@@ -14,9 +14,9 @@ public partial class PetWindow : Window
     private readonly AppSettings _settings;
     private readonly Action<int, int> _showContextMenu;
 
-    private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastTickSec;
+    private bool _renderingHooked;
     private IntPtr _hwnd;
 
     // Click vs Drag disambiguation (so tapping in Thirsty state drinks together cleanly)
@@ -48,12 +48,6 @@ public partial class PetWindow : Window
         MouseLeftButtonUp += OnMouseLeftButtonUp;
         LostMouseCapture += OnLostMouseCapture;
         MouseRightButtonUp += OnMouseRightButtonUp;
-
-        _timer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        _timer.Tick += OnFrameTick;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -62,7 +56,12 @@ public partial class PetWindow : Window
         ApplyWindowStyles();
 
         _lastTickSec = _clock.Elapsed.TotalSeconds;
-        _timer.Start();
+        if (!_renderingHooked)
+        {
+            // Lock directly to native DWM VSync (60/120/144/240Hz) instead of coarse 15.6ms DispatcherTimer!
+            CompositionTarget.Rendering += OnFrameTick;
+            _renderingHooked = true;
+        }
     }
 
     public void ApplyWindowStyles()
@@ -89,6 +88,7 @@ public partial class PetWindow : Window
     {
         double now = _clock.Elapsed.TotalSeconds;
         double dt = now - _lastTickSec;
+        if (dt < 0.002) return; // Deduplicate rare double-fire on same frame
         _lastTickSec = now;
 
         var snapshot = _controller.Tick(dt);
@@ -111,10 +111,11 @@ public partial class PetWindow : Window
         if (Cursor != desiredCursor)
             Cursor = desiredCursor;
 
-        // Size square host window large enough for both 360° crawling rotation AND wide/tall event clips
+        // Keep host window size CONSTANT during crawling/wriggling/dizzy (independent of per-frame SquashX/Y)
+        // so WPF AllowsTransparency never reallocates its layered surface mid-animation (eliminating flicker!).
         double neededPx = snapshot.ActiveClipId != null
             ? Math.Max(snapshot.RenderWidth * 1.30, snapshot.RenderHeight * 2.55)
-            : Math.Max(snapshot.RenderWidth, snapshot.RenderHeight) * 2.80;
+            : Math.Max(snapshot.RenderWidth, snapshot.RenderHeight) * 4.10;
 
         int winSizePx = (int)Math.Ceiling(neededPx);
         if (winSizePx % 2 != 0) winSizePx++;
@@ -125,9 +126,14 @@ public partial class PetWindow : Window
         if (_hwnd != IntPtr.Zero &&
             (winX != _lastWinX || winY != _lastWinY || winSizePx != _lastWinSize))
         {
+            bool sizeChanged = winSizePx != _lastWinSize;
             _lastWinX = winX;
             _lastWinY = winY;
             _lastWinSize = winSizePx;
+
+            uint flags = Win32Api.SWP_NOACTIVATE;
+            if (!sizeChanged)
+                flags |= Win32Api.SWP_NOSIZE;
 
             Win32Api.SetWindowPos(
                 _hwnd,
@@ -136,7 +142,7 @@ public partial class PetWindow : Window
                 winY,
                 winSizePx,
                 winSizePx,
-                Win32Api.SWP_NOACTIVATE);
+                flags);
         }
 
         CanvasHost.UpdateSnapshot(snapshot);
@@ -228,7 +234,11 @@ public partial class PetWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        _timer.Stop();
+        if (_renderingHooked)
+        {
+            CompositionTarget.Rendering -= OnFrameTick;
+            _renderingHooked = false;
+        }
         base.OnClosed(e);
     }
 }

@@ -18,6 +18,12 @@ public enum PetState
     Closing
 }
 
+public readonly record struct ConvexCornerMask(
+    double VertexX,
+    double VertexY,
+    double SolidDirX,
+    double SolidDirY);
+
 public sealed class PetRenderSnapshot
 {
     public double AnchorX { get; init; }
@@ -29,6 +35,7 @@ public sealed class PetRenderSnapshot
     public bool FlipHorizontal { get; init; }
     public double SquashX { get; init; } = 1.0;
     public double SquashY { get; init; } = 1.0;
+    public ConvexCornerMask? CornerMask { get; init; }
     public string? ActiveClipId { get; init; }
     public int FrameIndex { get; init; }
     public PetState State { get; init; }
@@ -61,9 +68,20 @@ public sealed class PetController
     private IntPtr _attachedHwnd = IntPtr.Zero;
     private EdgeKind _attachedEdgeKind = EdgeKind.Floor;
 
-    // World anchor (bottom-center of character sprite in physical screen pixels)
+    // World anchor (logical point on boundary loop in physical screen pixels)
     private double _anchorX;
     private double _anchorY;
+
+    // Visual render anchor (equals logical anchor except when tucked inside a protruding convex corner)
+    private double _renderAnchorX;
+    private double _renderAnchorY;
+    private ConvexCornerMask? _activeCornerMask;
+
+    // Wriggle (inchworm) crawl phase & random speed state
+    private double _wrigglePhaseRad;
+    private double _currentRandomSpeed = 135.0;
+    private double _targetRandomSpeed = 135.0;
+    private double _nextRandomSpeedSec;
 
     // Visual transforms
     private double _visualRotationDeg;
@@ -111,8 +129,10 @@ public sealed class PetController
     private double _fallIgnoreWindowFloorsUntilSec;
     private IntPtr _fallIgnoreHwnd = IntPtr.Zero;
 
-    // Dragging
+    // Dragging & throw inertia tracking
+    private readonly List<(double TimeSec, double X, double Y)> _dragSamples = new(16);
     private double _dragPrevX;
+    private double _dragPrevTimeSec;
     private double _dragSmoothVelX;
 
     // Fullscreen & visibility
@@ -148,6 +168,7 @@ public sealed class PetController
 
         SpawnAtRandomFloorEdge();
         ScheduleNextRandomTurn();
+        ScheduleNextRandomSpeed(immediate: true);
         ScheduleNextThirsty();
 
         if (_clipLibrary.HasClip("startup"))
@@ -263,7 +284,10 @@ public sealed class PetController
         _fallIgnoreHwnd = IntPtr.Zero;
         _fallIgnoreWindowFloorsUntilSec = 0;
         _dragPrevX = cursorX;
+        _dragPrevTimeSec = _elapsedSec;
         _dragSmoothVelX = 0;
+        _dragSamples.Clear();
+        _dragSamples.Add((_elapsedSec, cursorX, cursorY));
         _squashX = 1.0;
         _squashY = 1.0;
         _anchorX = cursorX;
@@ -274,15 +298,25 @@ public sealed class PetController
     {
         if (State != PetState.Dragging) return;
 
-        double vx = dt > 1e-4 ? (cursorX - _dragPrevX) / dt : 0;
-        _dragSmoothVelX = _dragSmoothVelX * 0.78 + vx * 0.22;
+        double now = _elapsedSec;
+        double realDt = Math.Max(0.004, now - _dragPrevTimeSec);
+        double vx = (cursorX - _dragPrevX) / realDt;
+        _dragSmoothVelX = _dragSmoothVelX * 0.72 + vx * 0.28;
         _dragPrevX = cursorX;
+        _dragPrevTimeSec = now;
+
+        _dragSamples.Add((now, cursorX, cursorY));
+        int prune = 0;
+        while (prune < _dragSamples.Count && now - _dragSamples[prune].TimeSec > 0.068)
+            prune++;
+        if (prune > 0)
+            _dragSamples.RemoveRange(0, prune);
 
         _anchorX = cursorX;
         _anchorY = cursorY + CrawlHeight * 0.45;
 
         // Playful pendulum swing proportional to drag horizontal velocity
-        _targetRotationDeg = Math.Clamp(-_dragSmoothVelX * 0.025, -26, 26);
+        _targetRotationDeg = Math.Clamp(-_dragSmoothVelX * 0.025, -32, 32);
 
         // Switch active monitor seamlessly if dragged onto another display
         var monitorUnderCursor = _scanner.GetMonitorForPoint((int)Math.Round(cursorX), (int)Math.Round(cursorY));
@@ -299,22 +333,45 @@ public sealed class PetController
         _activeMonitor = _scanner.GetMonitorForPoint((int)Math.Round(cursorX), (int)Math.Round(cursorY));
         _contour = ScanCurrentMonitor();
 
-        // Check if dropped near any valid boundary edge -> snap directly onto it!
-        double snapRadius = Math.Max(52.0, CrawlHeight * 0.85);
-        var closest = ContourBuilder.FindClosest(_contour, _anchorX, _anchorY);
-        if (closest.HasValue && closest.Value.Distance <= snapRadius)
+        // Compute punchy release throw velocity from recent ~68ms drag samples
+        double throwVx = 0;
+        double throwVy = 0;
+        if (_dragSamples.Count >= 2)
         {
-            AttachTo(closest.Value.Loop, closest.Value.Segment, closest.Value.LoopDist, closest.Value.X, closest.Value.Y);
-            State = PetState.Crawling;
-            _squashX = 1.15;
-            _squashY = 0.88;
-            return;
+            var oldest = _dragSamples[0];
+            double span = Math.Max(0.012, _elapsedSec - oldest.TimeSec);
+            double idleTime = _elapsedSec - _dragSamples[^1].TimeSec;
+            if (idleTime < 0.085)
+            {
+                throwVx = Math.Clamp(((cursorX - oldest.X) / span) * 1.05, -2350.0, 2350.0);
+                throwVy = Math.Clamp(((cursorY - oldest.Y) / span) * 1.05, -1950.0, 1450.0);
+            }
+        }
+        _dragSamples.Clear();
+
+        double throwSpeed = Math.Sqrt(throwVx * throwVx + throwVy * throwVy);
+        bool isFlickThrow = throwSpeed >= 300.0;
+
+        // Gentle placement near an edge -> snap directly onto it!
+        if (!isFlickThrow)
+        {
+            double snapRadius = Math.Max(52.0, CrawlHeight * 0.85);
+            var closest = ContourBuilder.FindClosest(_contour, _anchorX, _anchorY);
+            if (closest.HasValue && closest.Value.Distance <= snapRadius)
+            {
+                AttachTo(closest.Value.Loop, closest.Value.Segment, closest.Value.LoopDist, closest.Value.X, closest.Value.Y);
+                State = PetState.Crawling;
+                _squashX = 1.15;
+                _squashY = 0.88;
+                return;
+            }
         }
 
-        // Otherwise dropped in mid-air -> trigger funny fall to nearest floor below!
+        // Flick throw or mid-air drop -> launch into parabolic flight with strong inertia!
         TriggerFall(
-            initialVx: Math.Clamp(_dragSmoothVelX * 0.25, -220, 220),
-            initialVy: 0);
+            initialVx: isFlickThrow ? throwVx : throwVx * 0.65,
+            initialVy: isFlickThrow ? throwVy : Math.Max(0, throwVy * 0.65),
+            ignoreWindowFloorsSec: isFlickThrow ? 0.22 : 0.0);
     }
 
     public PetRenderSnapshot Tick(double dt)
@@ -365,10 +422,11 @@ public sealed class PetController
             }
             else
             {
+                double activeSpeed = _settings.RandomCrawlSpeedEnabled ? _currentRandomSpeed : _settings.CrawlSpeedPxPerSec;
                 double frameInterval = State switch
                 {
-                    PetState.Crawling => Math.Clamp(0.08 * (135.0 / Math.Max(60.0, _settings.CrawlSpeedPxPerSec)), 0.045, 0.13),
-                    PetState.Falling => 0.055,
+                    PetState.Crawling => Math.Clamp(0.08 * (135.0 / Math.Max(60.0, activeSpeed)), 0.04, 0.13),
+                    PetState.Falling => 0.05,
                     PetState.Dragging => 0.095,
                     PetState.Dizzy => 0.22,
                     _ => 0.08
@@ -412,11 +470,18 @@ public sealed class PetController
             }
         }
 
-        // Recover squash/stretch gently in non-dizzy states
-        if (State != PetState.Dizzy)
+        // Recover squash/stretch gently in non-dizzy, non-wriggle states
+        if (State != PetState.Dizzy && !(State == PetState.Crawling && _settings.WriggleCrawlEnabled))
         {
             _squashX += (1.0 - _squashX) * Math.Min(1.0, dt * 12.0);
             _squashY += (1.0 - _squashY) * Math.Min(1.0, dt * 12.0);
+        }
+
+        if (State != PetState.Crawling)
+        {
+            _renderAnchorX = _anchorX;
+            _renderAnchorY = _anchorY;
+            _activeCornerMask = null;
         }
 
         double dizzyIntensity = 0;
@@ -449,8 +514,8 @@ public sealed class PetController
 
         return new PetRenderSnapshot
         {
-            AnchorX = _anchorX,
-            AnchorY = _anchorY,
+            AnchorX = _renderAnchorX,
+            AnchorY = _renderAnchorY,
             RenderWidth = renderW,
             RenderHeight = renderH,
             BottomCropRatio = bottomCropRatio,
@@ -458,6 +523,7 @@ public sealed class PetController
             FlipHorizontal = flipH,
             SquashX = _squashX,
             SquashY = _squashY,
+            CornerMask = _activeCornerMask,
             ActiveClipId = _activeClipId,
             FrameIndex = _activeClipId != null ? _clipFrameIndex : _crawlFrameIndex,
             State = State,
@@ -702,7 +768,8 @@ public sealed class PetController
     private DesktopContourResult ScanCurrentMonitor()
     {
         var workArea = DesktopWindowScanner.ToPixelRect(_activeMonitor.WorkingArea);
-        var windows = _scanner.ScanVisibleWindowsOnMonitor(_activeMonitor);
+        bool fgOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
+        var windows = _scanner.ScanVisibleWindowsOnMonitor(_activeMonitor, foregroundOnly: fgOnly);
         _motionTracker.Update(windows, _elapsedSec);
 
         // Gap threshold = slightly larger than visible crawl height so she never squeezes into tiny slits
@@ -766,10 +833,16 @@ public sealed class PetController
         if (wasAttachedToWindow)
         {
             // 1. Window closed / minimized / hidden -> FUNNY FALL!
+            // In ForegroundWindowAndScreen mode, distinguish true window close/minimize from mere focus switch.
             if (!_motionTracker.IsWindowPresent(prevHwnd))
             {
-                TriggerFall(initialVx: _direction * -40.0, initialVy: -90.0);
-                return;
+                bool fgOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
+                bool genuinelyGone = !fgOnly || !_scanner.IsWindowStillOpenAndVisible(prevHwnd);
+                if (genuinelyGone)
+                {
+                    TriggerFall(initialVx: _direction * -40.0, initialVy: -90.0);
+                    return;
+                }
             }
 
             // 2. Vigorous window shaking easter egg -> POP OFF AND FALL!
@@ -817,7 +890,9 @@ public sealed class PetController
         if (!closest.HasValue)
             return;
 
-        if (wasAttachedToWindow && closest.Value.Distance > Math.Max(85.0, CrawlHeight * 1.25))
+        if (wasAttachedToWindow &&
+            _motionTracker.IsWindowPresent(prevHwnd) &&
+            closest.Value.Distance > Math.Max(85.0, CrawlHeight * 1.25))
         {
             TriggerFall(initialVx: 0, initialVy: -60.0);
             return;
@@ -841,7 +916,42 @@ public sealed class PetController
             ScheduleNextRandomTurn();
         }
 
-        double step = _settings.CrawlSpeedPxPerSec * dt * _direction;
+        // Random crawl speed mode (20 ~ 600 px/s with smooth acceleration transitions)
+        double baseSpeed;
+        if (_settings.RandomCrawlSpeedEnabled)
+        {
+            if (_elapsedSec >= _nextRandomSpeedSec)
+            {
+                ScheduleNextRandomSpeed(immediate: false);
+            }
+            _currentRandomSpeed += (_targetRandomSpeed - _currentRandomSpeed) * Math.Min(1.0, dt * 2.4);
+            baseSpeed = _currentRandomSpeed;
+        }
+        else
+        {
+            baseSpeed = _settings.CrawlSpeedPxPerSec;
+            _currentRandomSpeed = baseSpeed;
+            _targetRandomSpeed = baseSpeed;
+        }
+
+        // Inchworm / wriggle crawl deformation (frequency decoupled from crawl speed)
+        double speedMultiplier = 1.0;
+        if (_settings.WriggleCrawlEnabled)
+        {
+            double amp = Math.Clamp(_settings.WriggleAmplitudePercent / 100.0, 0.10, 1.0);
+            double wriggleHz = Math.Clamp(_settings.WriggleFrequencyHz, 0.5, 5.0);
+            _wrigglePhaseRad = (_wrigglePhaseRad + dt * wriggleHz * Math.PI * 2.0) % (Math.PI * 2.0);
+
+            // sin(phase): -1 = wide flat squash, +1 = tall narrow stretch
+            double s = Math.Sin(_wrigglePhaseRad);
+            _squashY = Math.Pow(1.0 + 0.42 * amp, s);
+            _squashX = Math.Pow(1.0 + 0.34 * amp, -s);
+
+            // Surge forward as she extends from flat to tall (mean over cycle = 1.0x)
+            speedMultiplier = 1.0 + (0.42 * amp) * Math.Cos(_wrigglePhaseRad);
+        }
+
+        double step = baseSpeed * speedMultiplier * dt * _direction;
         double nextDist = _currentLoop.WrapDistance(_loopDistance + step);
 
         // Concave corner smooth early-turn check so she doesn't bury her face inside an inner corner wall
@@ -877,7 +987,7 @@ public sealed class PetController
             }
         }
 
-        var (newSeg, _, _, x, y) = _currentLoop.SampleAt(nextDist);
+        var (newSeg, newSegIdx, newLocalDist, x, y) = _currentLoop.SampleAt(nextDist);
         _loopDistance = nextDist;
         _currentSegment = newSeg;
         _attachedHwnd = newSeg.OwnerHwnd;
@@ -886,7 +996,129 @@ public sealed class PetController
         _anchorY = y;
         _targetRotationDeg = newSeg.RotationDegrees;
 
-        _visualRotationDeg = SlewAngle(_visualRotationDeg, _targetRotationDeg, 720.0 * dt);
+        // Protruding convex corner tuck-in (optional):
+        // Hide the flat bottom edge smoothly inside the window corner while her head hugs the outside!
+        if (_settings.CornerTuckEnabled &&
+            TryComputeConvexCornerPose(newSeg, newSegIdx, newLocalDist, out double rx, out double ry, out double cornerRot, out var mask))
+        {
+            _renderAnchorX = rx;
+            _renderAnchorY = ry;
+            _visualRotationDeg = cornerRot;
+            _activeCornerMask = mask;
+        }
+        else
+        {
+            _renderAnchorX = x;
+            _renderAnchorY = y;
+            _activeCornerMask = null;
+            _visualRotationDeg = SlewAngle(_visualRotationDeg, _targetRotationDeg, 720.0 * dt);
+        }
+    }
+
+    private bool TryComputeConvexCornerPose(
+        BoundarySegment seg,
+        int segIdx,
+        double localDist,
+        out double renderX,
+        out double renderY,
+        out double rotationDeg,
+        out ConvexCornerMask mask)
+    {
+        renderX = _anchorX;
+        renderY = _anchorY;
+        rotationDeg = seg.RotationDegrees;
+        mask = default;
+
+        if (_currentLoop == null || _currentLoop.Segments.Count < 2)
+            return false;
+
+        var segs = _currentLoop.Segments;
+        int n = segs.Count;
+        double baseHalfW = CrawlWidth * 0.44 * Math.Max(0.85, _squashX);
+
+        // 1. Check approaching EXIT convex corner (t in 0 .. 0.5)
+        int exitSegIdx = _direction > 0 ? (segIdx + 1) % n : (segIdx - 1 + n) % n;
+        var exitSeg = segs[exitSegIdx];
+        if (exitSeg.Kind != seg.Kind)
+        {
+            var (tx, ty) = seg.ForwardTangent;
+            double ux = tx * _direction;
+            double uy = ty * _direction;
+            var (nxB, nyB) = exitSeg.InwardNormal;
+
+            if (ux * nxB + uy * nyB > 0.5) // Convex!
+            {
+                double distToExit = _direction > 0 ? (seg.Length - localDist) : localDist;
+                double r = Math.Min(baseHalfW, Math.Min(seg.Length, exitSeg.Length) * 0.45);
+                if (r > 4.0 && distToExit < r)
+                {
+                    double t = (r - distToExit) / (2.0 * r); // [0, 0.5]
+                    double vx = _direction > 0 ? seg.X2 : seg.X1;
+                    double vy = _direction > 0 ? seg.Y2 : seg.Y1;
+                    ComputeConvexArc(vx, vy, r, t, seg, exitSeg, out renderX, out renderY, out rotationDeg, out mask);
+                    return true;
+                }
+            }
+        }
+
+        // 2. Check leaving ENTRY convex corner (t in 0.5 .. 1.0)
+        int entrySegIdx = _direction > 0 ? (segIdx - 1 + n) % n : (segIdx + 1) % n;
+        var entrySeg = segs[entrySegIdx];
+        if (entrySeg.Kind != seg.Kind)
+        {
+            var (ptx, pty) = entrySeg.ForwardTangent;
+            double pux = ptx * _direction;
+            double puy = pty * _direction;
+            var (nxB, nyB) = seg.InwardNormal;
+
+            if (pux * nxB + puy * nyB > 0.5) // Convex!
+            {
+                double distFromEntry = _direction > 0 ? localDist : (seg.Length - localDist);
+                double r = Math.Min(baseHalfW, Math.Min(entrySeg.Length, seg.Length) * 0.45);
+                if (r > 4.0 && distFromEntry < r)
+                {
+                    double t = (r + distFromEntry) / (2.0 * r); // [0.5, 1.0]
+                    double vx = _direction > 0 ? seg.X1 : seg.X2;
+                    double vy = _direction > 0 ? seg.Y1 : seg.Y2;
+                    ComputeConvexArc(vx, vy, r, t, entrySeg, seg, out renderX, out renderY, out rotationDeg, out mask);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static void ComputeConvexArc(
+        double vx,
+        double vy,
+        double r,
+        double t,
+        BoundarySegment segA,
+        BoundarySegment segB,
+        out double renderX,
+        out double renderY,
+        out double rotationDeg,
+        out ConvexCornerMask mask)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        double phi = t * (Math.PI * 0.5);
+        var (nxA, nyA) = segA.InwardNormal;
+        var (nxB, nyB) = segB.InwardNormal;
+
+        // Trammel / sliding-chord path:
+        // At phi=0 -> V - r*nB (on segA); at phi=pi/2 -> V - r*nA (on segB);
+        // Throughout phi in (0, pi/2), both endpoints of the flat base slide strictly along segA & segB
+        // while the flat base itself stays tucked inside the solid corner!
+        renderX = vx - r * Math.Cos(phi) * nxB - r * Math.Sin(phi) * nxA;
+        renderY = vy - r * Math.Cos(phi) * nyB - r * Math.Sin(phi) * nyA;
+
+        double rotA = segA.RotationDegrees;
+        double rotB = segB.RotationDegrees;
+        double delta = ((rotB - rotA + 540.0) % 360.0) - 180.0;
+        rotationDeg = NormalizeAngle(rotA + delta * t);
+
+        mask = new ConvexCornerMask(vx, vy, -(nxA + nxB), -(nyA + nyB));
     }
 
     private void TriggerFall(
@@ -899,7 +1131,9 @@ public sealed class PetController
         _attachedHwnd = IntPtr.Zero;
         _velX = initialVx;
         _velY = initialVy;
-        _angularVelDeg = (_direction >= 0 ? -1 : 1) * (420.0 + _rng.NextDouble() * 240.0);
+        double spinSign = Math.Abs(initialVx) > 60 ? Math.Sign(initialVx) : (_direction >= 0 ? -1 : 1);
+        double spinMag = Math.Clamp(380.0 + Math.Abs(initialVx) * 0.45, 380.0, 960.0);
+        _angularVelDeg = spinSign * spinMag;
         _squashX = 0.92;
         _squashY = 1.12;
         _fallIgnoreWindowFloorsUntilSec = _elapsedSec + ignoreWindowFloorsSec;
@@ -908,10 +1142,12 @@ public sealed class PetController
 
     private void TickFalling(double dt)
     {
-        const double gravity = 2400.0;
+        const double gravity = 2200.0;
         double prevY = _anchorY;
 
         _velY += gravity * dt;
+        // Natural light air drag for a crisp parabolic throw
+        _velX *= Math.Pow(0.70, dt);
         _anchorX += _velX * dt;
         _anchorY += _velY * dt;
         _visualRotationDeg = NormalizeAngle(_visualRotationDeg + _angularVelDeg * dt);
@@ -921,12 +1157,24 @@ public sealed class PetController
         if (_anchorX < wa.Left + halfW)
         {
             _anchorX = wa.Left + halfW;
-            _velX = Math.Abs(_velX) * 0.4;
+            _velX = Math.Abs(_velX) * 0.62;
+            _angularVelDeg = -_angularVelDeg * 0.85;
         }
         else if (_anchorX > wa.Right - halfW)
         {
             _anchorX = wa.Right - halfW;
-            _velX = -Math.Abs(_velX) * 0.4;
+            _velX = -Math.Abs(_velX) * 0.62;
+            _angularVelDeg = -_angularVelDeg * 0.85;
+        }
+
+        // Ceiling rebound when flung upward!
+        if (_anchorY < wa.Top + CrawlHeight)
+        {
+            _anchorY = wa.Top + CrawlHeight;
+            if (_velY < 0)
+            {
+                _velY = Math.Abs(_velY) * 0.48;
+            }
         }
 
         if (_velY > 0)
@@ -1112,14 +1360,29 @@ public sealed class PetController
         _loopDistance = loopDist;
         _attachedHwnd = seg.OwnerHwnd;
         _attachedEdgeKind = seg.Kind;
+        bool moved = Math.Abs(_anchorX - x) > 1.0 || Math.Abs(_anchorY - y) > 1.0;
         _anchorX = x;
         _anchorY = y;
+        if (moved || !_activeCornerMask.HasValue)
+        {
+            _renderAnchorX = x;
+            _renderAnchorY = y;
+            _activeCornerMask = null;
+        }
         _targetRotationDeg = seg.RotationDegrees;
     }
 
     private void ScheduleNextRandomTurn()
     {
         _nextRandomTurnSec = _elapsedSec + 12.0 + _rng.NextDouble() * 20.0;
+    }
+
+    private void ScheduleNextRandomSpeed(bool immediate)
+    {
+        _targetRandomSpeed = 20.0 + _rng.NextDouble() * 580.0;
+        if (immediate)
+            _currentRandomSpeed = _targetRandomSpeed;
+        _nextRandomSpeedSec = _elapsedSec + 3.5 + _rng.NextDouble() * 6.5;
     }
 
     public void ScheduleNextThirsty()

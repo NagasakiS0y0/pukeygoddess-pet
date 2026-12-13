@@ -74,7 +74,22 @@ public partial class SettingsWindow : Window
         CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
 
         SpeedSlider.Value = _settings.CrawlSpeedPxPerSec;
-        SpeedValueText.Text = $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
+        SpeedValueText.Text = _settings.RandomCrawlSpeedEnabled ? "随机" : $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        RandomSpeedCheck.IsChecked = _settings.RandomCrawlSpeedEnabled;
+
+        CrawlNormalRadio.IsChecked = !_settings.WriggleCrawlEnabled;
+        CrawlWriggleRadio.IsChecked = _settings.WriggleCrawlEnabled;
+
+        WriggleAmpSlider.Value = _settings.WriggleAmplitudePercent;
+        WriggleAmpValueText.Text = $"{(int)Math.Round(_settings.WriggleAmplitudePercent)}%";
+        WriggleFreqSlider.Value = _settings.WriggleFrequencyHz;
+        WriggleFreqValueText.Text = $"{_settings.WriggleFrequencyHz:0.0} 次/秒";
+        WriggleAmpPanel.Visibility = _settings.WriggleCrawlEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        BoundaryAllRadio.IsChecked = _settings.BoundaryMode == CrawlBoundaryMode.AllWindowsOuterEmpty;
+        BoundaryFocusRadio.IsChecked = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
+        CornerTuckCheck.IsChecked = _settings.CornerTuckEnabled;
 
         double minM = Math.Clamp(Math.Round(_settings.ThirstyMinMinutes), 1, 15);
         ThirstySlider.Value = minM;
@@ -141,12 +156,46 @@ public partial class SettingsWindow : Window
         _onSettingsChanged();
     }
 
+    private void OnWriggleAmpChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        _settings.WriggleAmplitudePercent = WriggleAmpSlider.Value;
+        WriggleAmpValueText.Text = $"{(int)Math.Round(_settings.WriggleAmplitudePercent)}%";
+        _settings.Save();
+        _onSettingsChanged();
+    }
+
+    private void OnWriggleFreqChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        _settings.WriggleFrequencyHz = Math.Round(WriggleFreqSlider.Value, 1);
+        WriggleFreqValueText.Text = $"{_settings.WriggleFrequencyHz:0.0} 次/秒";
+        _settings.Save();
+        _onSettingsChanged();
+    }
+
+    private void OnCrawlModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _settings.WriggleCrawlEnabled = CrawlWriggleRadio.IsChecked == true;
+        WriggleAmpPanel.Visibility = _settings.WriggleCrawlEnabled ? Visibility.Visible : Visibility.Collapsed;
+        _settings.BoundaryMode = BoundaryFocusRadio.IsChecked == true
+            ? CrawlBoundaryMode.ForegroundWindowAndScreen
+            : CrawlBoundaryMode.AllWindowsOuterEmpty;
+        _settings.Save();
+        _onSettingsChanged();
+    }
+
     private void OnOptionToggled(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
 
         bool prevThirsty = _settings.ThirstyEventEnabled;
 
+        _settings.RandomCrawlSpeedEnabled = RandomSpeedCheck.IsChecked == true;
+        SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
+        SpeedValueText.Text = _settings.RandomCrawlSpeedEnabled ? "随机" : $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        _settings.CornerTuckEnabled = CornerTuckCheck.IsChecked == true;
         _settings.MusicDanceEnabled = MusicDanceCheck.IsChecked == true;
         _settings.BpmSyncEnabled = BpmSyncCheck.IsChecked == true;
         _settings.ThirstyEventEnabled = ThirstyEventCheck.IsChecked == true;
@@ -173,6 +222,12 @@ public partial class SettingsWindow : Window
         _settings.PetHeightPx = 72.0;
         _settings.CrawlBottomCropPercent = 0.0;
         _settings.CrawlSpeedPxPerSec = 135.0;
+        _settings.RandomCrawlSpeedEnabled = false;
+        _settings.WriggleCrawlEnabled = false;
+        _settings.WriggleAmplitudePercent = 50.0;
+        _settings.WriggleFrequencyHz = 2.0;
+        _settings.CornerTuckEnabled = true;
+        _settings.BoundaryMode = CrawlBoundaryMode.AllWindowsOuterEmpty;
         _settings.ThirstyMinMinutes = 3.0;
         _settings.ThirstyMaxMinutes = 6.0;
         _settings.MusicDanceEnabled = true;

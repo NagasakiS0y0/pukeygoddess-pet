@@ -4,11 +4,23 @@ using System.Text.Json;
 
 namespace FxePet.Core;
 
+public enum CrawlBoundaryMode
+{
+    AllWindowsOuterEmpty = 0,
+    ForegroundWindowAndScreen = 1
+}
+
 public sealed class AppSettings
 {
     public double PetHeightPx { get; set; } = 72.0;
     public double CrawlBottomCropPercent { get; set; } = 0.0;
     public double CrawlSpeedPxPerSec { get; set; } = 135.0;
+    public bool RandomCrawlSpeedEnabled { get; set; } = false;
+    public bool WriggleCrawlEnabled { get; set; } = false;
+    public double WriggleAmplitudePercent { get; set; } = 50.0;
+    public double WriggleFrequencyHz { get; set; } = 2.0;
+    public bool CornerTuckEnabled { get; set; } = true;
+    public CrawlBoundaryMode BoundaryMode { get; set; } = CrawlBoundaryMode.AllWindowsOuterEmpty;
     public bool ClickThrough { get; set; } = false;
     public bool HideOnFullscreen { get; set; } = true;
     public bool RandomTurnaround { get; set; } = true;
@@ -104,6 +116,8 @@ public sealed class AppSettings
         PetHeightPx = Math.Clamp(PetHeightPx, 28.0, 260.0);
         CrawlBottomCropPercent = Math.Clamp(CrawlBottomCropPercent, 0.0, 60.0);
         CrawlSpeedPxPerSec = Math.Clamp(CrawlSpeedPxPerSec, 20.0, 600.0);
+        WriggleAmplitudePercent = Math.Clamp(WriggleAmplitudePercent, 10.0, 100.0);
+        WriggleFrequencyHz = Math.Clamp(WriggleFrequencyHz, 0.5, 5.0);
         ThirstyMinMinutes = Math.Clamp(ThirstyMinMinutes, 0.5, 30.0);
         ThirstyMaxMinutes = Math.Clamp(ThirstyMaxMinutes, ThirstyMinMinutes, 60.0);
         if (TodayDrinkCount < 0) TodayDrinkCount = 0;

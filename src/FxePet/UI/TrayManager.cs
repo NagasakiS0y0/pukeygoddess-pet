@@ -1,4 +1,5 @@
 using FxePet.Core;
+using FxePet.Native;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -62,6 +63,13 @@ public sealed class TrayManager : IDisposable
         _menu.Items.Add(exitItem);
 
         _menu.Opening += (_, _) => SyncMenuStates();
+        _menu.Opened += (_, _) =>
+        {
+            if (_menu.IsHandleCreated)
+            {
+                Win32Api.SetForegroundWindow(_menu.Handle);
+            }
+        };
 
         _notifyIcon = new NotifyIcon
         {
@@ -78,7 +86,16 @@ public sealed class TrayManager : IDisposable
     public void ShowContextMenuAt(int screenX, int screenY)
     {
         SyncMenuStates();
+        // Activate the popup menu handle so clicking anywhere outside (or pressing Esc) dismisses it cleanly
+        if (_menu.IsHandleCreated)
+        {
+            Win32Api.SetForegroundWindow(_menu.Handle);
+        }
         _menu.Show(new System.Drawing.Point(screenX, screenY));
+        if (_menu.IsHandleCreated)
+        {
+            Win32Api.SetForegroundWindow(_menu.Handle);
+        }
     }
 
     public void SyncMenuStates()
