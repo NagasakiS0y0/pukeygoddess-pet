@@ -1,10 +1,11 @@
 # pukeygoddess-pet
 
-![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%2013%2B-0078D6?style=flat-square)
 ![Framework](https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=flat-square)
+![macOS](https://img.shields.io/badge/macOS-Swift%20AppKit-F05138?style=flat-square)
 ![License](https://img.shields.io/badge/Code%20License-MIT-green?style=flat-square)
 
-一款基于 **.NET 10 WPF + Win32/DWM** 开发的轻量级 Windows 桌面宠物小工具，主角为游戏《酒鬼女神的酒诡》的女主角**梵醺儿**。
+一款面向 **Windows（.NET 10 WPF + Win32/DWM）** 与 **macOS Apple Silicon（Swift + AppKit）** 的轻量级桌面宠物小工具，主角为游戏《酒鬼女神的酒诡》的女主角**梵醺儿**（macOS 版说明详见 [macOS/README.md](./macOS/README.md)）。
 
 她能够实时感知桌面上所有可见窗口的几何外轮廓，沿着**桌面空白区最外圈**贴边连续爬行，支持音乐播放联动蹦迪、定时讨酒共饮（三阶段分级动画）、晃动窗口掉落晕眩等丰富互动！
 
@@ -38,13 +39,16 @@
 ## 📦 下载与运行
 
 ### 方式一：直接下载（推荐）
-前往本仓库的 **[Releases](../../releases)** 页面下载最新版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
-- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
-- **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+前往本仓库的 **[Releases](../../releases)** 页面下载对应平台版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
+- **Windows**：
+  - **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+  - **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- **macOS（Apple Silicon，macOS 13+）**：
+  - **`PukeyGoddessPet-1.5.0-macOS-arm64.dmg`**（或 Releases 中最新的 `mac-v*`）：打开后将 `PukeyGoddessPet` 拖入「应用程序」文件夹运行（使用临时签名，首次启动可能需要在系统设置中允许运行；BPM 踩点需在「设置 → 互动」中单独开启并授权系统录音）。支持直播模式透明采集窗、亮度调节（`30%~140%`）与软件内手动检查更新。
 
 ### 方式二：从源码编译运行
 
-环境要求：Windows 10 / 11 + [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+**Windows**：环境要求 Windows 10 / 11 + [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ```powershell
 # 直接调试运行
@@ -55,6 +59,18 @@ dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=f
 
 # 打包独立免环境压缩单文件 exe（约 74 MB，无需目标机器安装 .NET）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o dist-standalone
+```
+
+**macOS（Apple Silicon）**：环境要求 macOS 13+ 与 Xcode Command Line Tools (`swiftc`)
+
+```zsh
+# 构建 macOS/dist/PukeyGoddessPet.app（自动打包 src/FxePet/Assets）
+./macOS/build.sh
+
+# 运行几何、晃动与 BPM 回归测试
+cd macOS
+swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift TrackChecks.swift -o dist/checks
+./dist/checks
 ```
 
 ---
@@ -69,7 +85,9 @@ dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=t
 | **双击托盘图标** | 快速切换显示 / 隐藏 |
 | **关闭或猛晃她所在的窗口** | 触发掉落 + 压扁回弹 + 头顶眩晕星星动画 |
 
-配置文件持久化保存在：`%LocalAppData%\pukeygoddess-pet\settings.json`。
+配置文件持久化保存位置：
+- Windows：`%LocalAppData%\pukeygoddess-pet\settings.json`
+- macOS：`~/Library/Application Support/PukeyGoddessPet/settings.json`（新增偏好存于 `UserDefaults`）
 
 ---
 
@@ -99,6 +117,22 @@ src/FxePet/
     ├── DarkPinkMenuRenderer.cs # 黑底樱粉右键/托盘菜单渲染器
     ├── TrayManager.cs       # 系统托盘图标与右键菜单管理
     └── SettingsWindow.xaml(.cs) # 黑底樱粉深色主题设置面板
+
+macOS/
+├── Pet.swift                # AppKit 悬浮窗、动画状态机、共饮与菜单栏 🍶 入口
+├── Track.swift              # 多窗口外轮廓、Dock 贴边与窄缝判定
+├── Outline.swift            # 几何回路合并与裁切路径计算
+├── Motion.swift             # 跟随、晃动掉落、拖拽吸附与抛物线扔出
+├── Crossing.swift           # 跨显示器边缘穿越与冷却控制
+├── Seam.swift               # 屏幕接缝与边缘辅助计算
+├── Music.swift              # 系统音频活跃度与 ScreenCaptureKit BPM 检测
+├── Playback.swift           # 节拍相位追踪与音律同步
+├── Preferences.swift        # 设置面板（亮度、直播模式、检查更新）与登录自启
+├── Live.swift               # 直播模式透明采集镜像窗（PukeyGoddessPet Live）
+├── Updater.swift            # 手动检查 GitHub Releases 更新（免 API 限流）
+├── TrackChecks.swift        # 几何、晃动与 BPM 回归测试
+├── build.sh                 # Swift 编译、资源打包与临时签名脚本
+└── package-dmg.py           # 拖拽安装 DMG 打包与验证脚本
 ```
 
 ---
