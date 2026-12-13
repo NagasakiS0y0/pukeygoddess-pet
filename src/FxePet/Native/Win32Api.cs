@@ -27,6 +27,9 @@ internal static class Win32Api
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWCP_ROUND = 2;
 
+    public const uint MONITOR_DEFAULTTONEAREST = 2;
+    public const int MDT_EFFECTIVE_DPI = 0;
+
     public static readonly IntPtr HWND_TOPMOST = new(-1);
 
     public const uint SWP_NOSIZE = 0x0001;
@@ -122,6 +125,29 @@ internal static class Win32Api
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    public static double GetDpiScaleForPoint(int x, int y)
+    {
+        try
+        {
+            IntPtr hmon = MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST);
+            if (hmon != IntPtr.Zero && GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX >= 48)
+            {
+                return dpiX / 96.0;
+            }
+        }
+        catch
+        {
+            // Fallback on older Windows versions without shcore.dll
+        }
+        return 1.0;
+    }
 
     public static void EnableDarkTitleBar(IntPtr hWnd)
     {

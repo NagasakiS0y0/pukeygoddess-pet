@@ -64,6 +64,7 @@ public sealed class PetController
     private readonly Thread _bgScanThread;
     private readonly object _bgSync = new();
     private volatile Screen _bgMonitor;
+    private volatile bool _bgMultiMonitor;
     private volatile bool _bgForegroundOnly;
     private volatile bool _bgHideFullscreen;
     private volatile bool _bgMusicEnabled;
@@ -71,9 +72,12 @@ public sealed class PetController
     private volatile string[] _bgWhitelistCopy = Array.Empty<string>();
 
     private List<TrackedWindow>? _pendingWindows;
-    private PixelRect _pendingWorkArea;
+    private List<PixelRect>? _pendingWorkAreas;
     private bool _pendingFullscreenHidden;
     private bool _hasPendingDesktopSnapshot;
+    private double _primaryDpiScale = 1.0;
+    private double _targetDpiRatio = 1.0;
+    private double _visualDpiRatio = 1.0;
 
     private AudioFilterStatus _latestAudioStatus;
 
@@ -168,10 +172,10 @@ public sealed class PetController
     public BeatSnapshot LatestBeatSnapshot { get; private set; }
     public string? ActiveAudioSourceName => _activeAudioSourceName;
 
-    public double CrawlHeight => _settings.PetHeightPx;
-    public double VisibleCrawlHeight => _settings.PetHeightPx * (1.0 - _settings.CrawlBottomCropPercent / 100.0);
-    public double CrawlWidth => _settings.PetHeightPx * CrawlSpriteAspectRatio;
-    public double EventStandingHeight => _settings.PetHeightPx * EventStandingHeightMultiplier;
+    public double CrawlHeight => _settings.PetHeightPx * _visualDpiRatio;
+    public double VisibleCrawlHeight => CrawlHeight * (1.0 - _settings.CrawlBottomCropPercent / 100.0);
+    public double CrawlWidth => CrawlHeight * CrawlSpriteAspectRatio;
+    public double EventStandingHeight => CrawlHeight * EventStandingHeightMultiplier;
 
     public PetController(
         DesktopWindowScanner scanner,
@@ -187,6 +191,9 @@ public sealed class PetController
         _settings = settings;
         _activeMonitor = _scanner.GetPrimaryMonitor();
         _bgMonitor = _activeMonitor;
+        _primaryDpiScale = Math.Max(0.5, _scanner.GetPrimaryDpiScale());
+        _targetDpiRatio = 1.0;
+        _visualDpiRatio = 1.0;
         SyncBackgroundConfig();
         _contour = ScanCurrentMonitorSync();
 
@@ -223,11 +230,11 @@ public sealed class PetController
     private void SyncBackgroundConfig()
     {
         _bgMonitor = _activeMonitor;
+        _bgMultiMonitor = _settings.MultiMonitorCrawlEnabled;
         _bgForegroundOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
         _bgHideFullscreen = _settings.HideOnFullscreen;
         _bgMusicEnabled = _settings.MusicDanceEnabled;
         _bgWhitelistEnabled = _settings.AudioWhitelistEnabled;
-        // Lightweight copy only when count or mode might have changed
         var wl = _settings.AudioWhitelistApps;
         if (_bgWhitelistCopy.Length != wl.Count)
             _bgWhitelistCopy = wl.ToArray();
@@ -236,6 +243,18 @@ public sealed class PetController
     public void RefreshWhitelistSnapshot()
     {
         _bgWhitelistCopy = _settings.AudioWhitelistApps.ToArray();
+    }
+
+    private void UpdateActiveMonitorForPosition(double x, double y)
+    {
+        var mon = _scanner.GetMonitorForPoint((int)Math.Round(x), (int)Math.Round(y));
+        if (mon.DeviceName != _activeMonitor.DeviceName)
+        {
+            _activeMonitor = mon;
+            _bgMonitor = mon;
+            double monDpi = _scanner.GetDpiScaleForMonitor(mon);
+            _targetDpiRatio = Math.Clamp(monDpi / Math.Max(0.5, _primaryDpiScale), 0.4, 2.5);
+        }
     }
 
     private void BackgroundPollLoop()
@@ -249,14 +268,55 @@ public sealed class PetController
             try
             {
                 double nowSec = sw.Elapsed.TotalSeconds;
-                var monitor = _bgMonitor;
-                var workArea = DesktopWindowScanner.ToPixelRect(monitor.WorkingArea);
-                var windows = _scanner.ScanVisibleWindowsOnMonitor(monitor, foregroundOnly: _bgForegroundOnly);
-                bool fsHidden = _bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(monitor);
+                var allMonitors = _scanner.GetAllMonitors();
+                double primaryDpi = _scanner.GetPrimaryDpiScale();
+                if (primaryDpi >= 0.5) _primaryDpiScale = primaryDpi;
+
+                var workAreas = new List<PixelRect>(allMonitors.Length);
+                bool fsHidden = false;
+
+                if (_bgMultiMonitor && allMonitors.Length > 1)
+                {
+                    foreach (var m in allMonitors)
+                    {
+                        if (_bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(m))
+                            continue;
+                        workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+                    }
+
+                    if (workAreas.Count == 0)
+                    {
+                        // Every monitor is currently running a fullscreen app -> hide pet
+                        fsHidden = true;
+                        foreach (var m in allMonitors)
+                            workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+                    }
+                }
+                else
+                {
+                    var monitor = _bgMonitor;
+                    // Hot-plug guard: ensure tracked monitor is still connected
+                    bool stillConnected = false;
+                    foreach (var m in allMonitors)
+                    {
+                        if (m.DeviceName == monitor.DeviceName)
+                        {
+                            monitor = m;
+                            stillConnected = true;
+                            break;
+                        }
+                    }
+                    if (!stillConnected) monitor = _scanner.GetPrimaryMonitor();
+
+                    workAreas.Add(DesktopWindowScanner.ToPixelRect(monitor.WorkingArea));
+                    fsHidden = _bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(monitor);
+                }
+
+                var windows = _scanner.ScanVisibleWindowsInAreas(workAreas, foregroundOnly: _bgForegroundOnly);
 
                 lock (_bgSync)
                 {
-                    _pendingWorkArea = workArea;
+                    _pendingWorkAreas = workAreas;
                     _pendingWindows = windows;
                     _pendingFullscreenHidden = fsHidden;
                     _hasPendingDesktopSnapshot = true;
@@ -428,19 +488,14 @@ public sealed class PetController
         _targetRotationDeg = Math.Clamp(-_dragSmoothVelX * 0.025, -32, 32);
 
         // Switch active monitor seamlessly if dragged onto another display
-        var monitorUnderCursor = _scanner.GetMonitorForPoint((int)Math.Round(cursorX), (int)Math.Round(cursorY));
-        if (monitorUnderCursor.DeviceName != _activeMonitor.DeviceName)
-        {
-            _activeMonitor = monitorUnderCursor;
-        }
+        UpdateActiveMonitorForPosition(cursorX, cursorY);
     }
 
     public void EndDrag(double cursorX, double cursorY)
     {
         if (State != PetState.Dragging) return;
 
-        _activeMonitor = _scanner.GetMonitorForPoint((int)Math.Round(cursorX), (int)Math.Round(cursorY));
-        _bgMonitor = _activeMonitor;
+        UpdateActiveMonitorForPosition(cursorX, cursorY);
         _contour = ScanCurrentMonitorSync();
 
         // Compute punchy release throw velocity from recent ~68ms drag samples
@@ -488,6 +543,7 @@ public sealed class PetController
     {
         dt = Math.Clamp(dt, 0.001, 0.05);
         _elapsedSec += dt;
+        _visualDpiRatio += (_targetDpiRatio - _visualDpiRatio) * Math.Min(1.0, dt * 12.0);
         SyncBackgroundConfig();
 
         // Consume latest off-thread desktop scan snapshot without ever blocking the UI thread!
@@ -640,7 +696,7 @@ public sealed class PetController
         {
             AnchorX = _renderAnchorX,
             AnchorY = _renderAnchorY,
-            ActiveWorkArea = _contour.WorkArea,
+            ActiveWorkArea = _contour.GetMonitorWorkAreaForPoint(_renderAnchorX, _renderAnchorY),
             RenderWidth = renderW,
             RenderHeight = renderH,
             BottomCropRatio = bottomCropRatio,
@@ -893,13 +949,29 @@ public sealed class PetController
 
     private DesktopContourResult ScanCurrentMonitorSync()
     {
-        var workArea = DesktopWindowScanner.ToPixelRect(_activeMonitor.WorkingArea);
         bool fgOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
-        var windows = _scanner.ScanVisibleWindowsOnMonitor(_activeMonitor, foregroundOnly: fgOnly);
+        var workAreas = new List<PixelRect>();
+
+        if (_settings.MultiMonitorCrawlEnabled)
+        {
+            foreach (var m in _scanner.GetAllMonitors())
+            {
+                if (_settings.HideOnFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(m))
+                    continue;
+                workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+            }
+        }
+
+        if (workAreas.Count == 0)
+        {
+            workAreas.Add(DesktopWindowScanner.ToPixelRect(_activeMonitor.WorkingArea));
+        }
+
+        var windows = _scanner.ScanVisibleWindowsInAreas(workAreas, foregroundOnly: fgOnly);
         _motionTracker.Update(windows, _elapsedSec);
 
         double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
-        return ContourBuilder.Build(workArea, windows, gapThreshold);
+        return ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
     }
 
     private bool IsStandingOnEdgeState() =>
@@ -912,14 +984,14 @@ public sealed class PetController
 
     private void RefreshDesktopGeometryFromBg()
     {
-        PixelRect workArea;
+        List<PixelRect>? workAreas;
         List<TrackedWindow>? windows;
         bool fsHidden;
         lock (_bgSync)
         {
-            if (!_hasPendingDesktopSnapshot || _pendingWindows == null)
+            if (!_hasPendingDesktopSnapshot || _pendingWindows == null || _pendingWorkAreas == null)
                 return;
-            workArea = _pendingWorkArea;
+            workAreas = _pendingWorkAreas;
             windows = _pendingWindows;
             fsHidden = _pendingFullscreenHidden;
             _hasPendingDesktopSnapshot = false;
@@ -939,7 +1011,7 @@ public sealed class PetController
 
         _motionTracker.Update(windows, _elapsedSec);
         double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
-        _contour = ContourBuilder.Build(workArea, windows, gapThreshold);
+        _contour = ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
 
         if (State == PetState.Falling)
             return;
@@ -1084,7 +1156,7 @@ public sealed class PetController
             speedMultiplier = 1.0 + (0.42 * amp) * Math.Cos(_wrigglePhaseRad);
         }
 
-        double step = baseSpeed * speedMultiplier * dt * _direction;
+        double step = baseSpeed * _visualDpiRatio * speedMultiplier * dt * _direction;
         double nextDist = _currentLoop.WrapDistance(_loopDistance + step);
 
         // Concave corner smooth early-turn check so she doesn't bury her face inside an inner corner wall
@@ -1128,6 +1200,10 @@ public sealed class PetController
         _anchorX = x;
         _anchorY = y;
         _targetRotationDeg = newSeg.RotationDegrees;
+        if (_settings.MultiMonitorCrawlEnabled)
+        {
+            UpdateActiveMonitorForPosition(x, y);
+        }
 
         // Protruding convex corner tuck-in (optional):
         // Hide the flat bottom edge smoothly inside the window corner while her head hugs the outside!
@@ -1276,38 +1352,70 @@ public sealed class PetController
     private void TickFalling(double dt)
     {
         const double gravity = 2200.0;
+        double prevX = _anchorX;
         double prevY = _anchorY;
 
-        _velY += gravity * dt;
+        _velY += gravity * _visualDpiRatio * dt;
         // Natural light air drag for a crisp parabolic throw
         _velX *= Math.Pow(0.70, dt);
-        _anchorX += _velX * dt;
-        _anchorY += _velY * dt;
+        double nextX = _anchorX + _velX * dt;
+        double nextY = _anchorY + _velY * dt;
         _visualRotationDeg = NormalizeAngle(_visualRotationDeg + _angularVelDeg * dt);
 
-        var wa = _contour.WorkArea;
         double halfW = CrawlWidth * 0.5;
-        if (_anchorX < wa.Left + halfW)
+
+        // Multi-monitor aware horizontal wall rebound: allows seamless throws across monitor seams,
+        // bouncing only when hitting a true outer screen edge!
+        if (_contour.WorkAreas.Count > 1)
         {
-            _anchorX = wa.Left + halfW;
-            _velX = Math.Abs(_velX) * 0.62;
-            _angularVelDeg = -_angularVelDeg * 0.85;
+            var curWa = _contour.GetMonitorWorkAreaForPoint(prevX, prevY);
+            double probeY = Math.Clamp(nextY - CrawlHeight * 0.3, curWa.Top + 2, curWa.Bottom - 2);
+            double edgeProbeX = nextX + Math.Sign(_velX) * halfW;
+
+            if (_velX != 0 && !_contour.ContainsPointInAnyScreen(edgeProbeX, probeY))
+            {
+                nextX = _velX < 0
+                    ? Math.Max(curWa.Left + halfW, prevX)
+                    : Math.Min(curWa.Right - halfW, prevX);
+                _velX = -_velX * 0.62;
+                _angularVelDeg = -_angularVelDeg * 0.85;
+            }
         }
-        else if (_anchorX > wa.Right - halfW)
+        else
         {
-            _anchorX = wa.Right - halfW;
-            _velX = -Math.Abs(_velX) * 0.62;
-            _angularVelDeg = -_angularVelDeg * 0.85;
+            var wa = _contour.WorkArea;
+            if (nextX < wa.Left + halfW)
+            {
+                nextX = wa.Left + halfW;
+                _velX = Math.Abs(_velX) * 0.62;
+                _angularVelDeg = -_angularVelDeg * 0.85;
+            }
+            else if (nextX > wa.Right - halfW)
+            {
+                nextX = wa.Right - halfW;
+                _velX = -Math.Abs(_velX) * 0.62;
+                _angularVelDeg = -_angularVelDeg * 0.85;
+            }
         }
 
-        // Ceiling rebound when flung upward!
-        if (_anchorY < wa.Top + CrawlHeight)
+        // Ceiling rebound respecting the top edge of whichever monitor column she is in (unless another monitor sits above)
+        var colWa = _contour.GetMonitorWorkAreaForPoint(nextX, prevY);
+        if (nextY < colWa.Top + CrawlHeight &&
+            !_contour.ContainsPointInAnyScreen(nextX, colWa.Top - 8))
         {
-            _anchorY = wa.Top + CrawlHeight;
+            nextY = colWa.Top + CrawlHeight;
             if (_velY < 0)
             {
                 _velY = Math.Abs(_velY) * 0.48;
             }
+        }
+
+        _anchorX = nextX;
+        _anchorY = nextY;
+
+        if (_settings.MultiMonitorCrawlEnabled)
+        {
+            UpdateActiveMonitorForPosition(_anchorX, _anchorY);
         }
 
         if (_velY > 0)

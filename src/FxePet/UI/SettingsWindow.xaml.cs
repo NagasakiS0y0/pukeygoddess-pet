@@ -21,6 +21,10 @@ public partial class SettingsWindow : Window
     private readonly DispatcherTimer _debouncedSaveTimer;
     private CancellationTokenSource? _updateCts;
     private UpdateCheckResult? _latestUpdateResult;
+    private static bool _appearanceExpanded = true;
+    private static bool _interactionExpanded = true;
+    private static bool _systemExpanded = true;
+
     private bool _initializing = true;
     private bool _pendingSave;
 
@@ -55,6 +59,10 @@ public partial class SettingsWindow : Window
             FlushPendingSave();
         };
 
+        AppearanceSection.IsExpanded = _appearanceExpanded;
+        InteractionSection.IsExpanded = _interactionExpanded;
+        SystemSection.IsExpanded = _systemExpanded;
+
         SyncControlsFromSettings();
         if (_settings.AudioWhitelistEnabled)
         {
@@ -66,6 +74,9 @@ public partial class SettingsWindow : Window
         _bpmRefreshTimer.Start();
         Closed += (_, _) =>
         {
+            _appearanceExpanded = AppearanceSection.IsExpanded;
+            _interactionExpanded = InteractionSection.IsExpanded;
+            _systemExpanded = SystemSection.IsExpanded;
             _bpmRefreshTimer.Stop();
             _debouncedSaveTimer.Stop();
             _updateCts?.Cancel();
@@ -152,6 +163,7 @@ public partial class SettingsWindow : Window
         BoundaryAllRadio.IsChecked = _settings.BoundaryMode == CrawlBoundaryMode.AllWindowsOuterEmpty;
         BoundaryFocusRadio.IsChecked = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
         CornerTuckCheck.IsChecked = _settings.CornerTuckEnabled;
+        MultiMonitorCheck.IsChecked = _settings.MultiMonitorCrawlEnabled;
 
         double minM = Math.Clamp(Math.Round(_settings.ThirstyMinMinutes), 1, 15);
         ThirstySlider.Value = minM;
@@ -332,6 +344,10 @@ public partial class SettingsWindow : Window
     private void OnResetDrinksClick(object sender, RoutedEventArgs e)
     {
         _settings.ResetDrinkCount();
+        AppearanceSection.IsExpanded = _appearanceExpanded;
+        InteractionSection.IsExpanded = _interactionExpanded;
+        SystemSection.IsExpanded = _systemExpanded;
+
         SyncControlsFromSettings();
         _onSettingsChanged();
     }
@@ -374,6 +390,7 @@ public partial class SettingsWindow : Window
         SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
         SpeedValueText.Text = _settings.RandomCrawlSpeedEnabled ? "随机" : $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
         _settings.CornerTuckEnabled = CornerTuckCheck.IsChecked == true;
+        _settings.MultiMonitorCrawlEnabled = MultiMonitorCheck.IsChecked == true;
         _settings.MusicDanceEnabled = MusicDanceCheck.IsChecked == true;
         _settings.BpmSyncEnabled = BpmSyncCheck.IsChecked == true;
         _settings.ThirstyEventEnabled = ThirstyEventCheck.IsChecked == true;
@@ -408,6 +425,7 @@ public partial class SettingsWindow : Window
         _settings.WriggleAmplitudePercent = 50.0;
         _settings.WriggleFrequencyHz = 2.0;
         _settings.CornerTuckEnabled = true;
+        _settings.MultiMonitorCrawlEnabled = false;
         _settings.BoundaryMode = CrawlBoundaryMode.AllWindowsOuterEmpty;
         _settings.ThirstyMinMinutes = 3.0;
         _settings.ThirstyMaxMinutes = 6.0;
@@ -423,6 +441,10 @@ public partial class SettingsWindow : Window
         _settings.HideOnFullscreen = true;
         _settings.LiveCaptureEnabled = false;
         _settings.Save();
+
+        AppearanceSection.IsExpanded = _appearanceExpanded;
+        InteractionSection.IsExpanded = _interactionExpanded;
+        SystemSection.IsExpanded = _systemExpanded;
 
         SyncControlsFromSettings();
         if (_settings.AudioWhitelistEnabled)

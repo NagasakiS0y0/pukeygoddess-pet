@@ -39,16 +39,38 @@ public sealed class DesktopWindowScanner
         return Screen.PrimaryScreen ?? Screen.AllScreens[0];
     }
 
+    public Screen[] GetAllMonitors()
+    {
+        var all = Screen.AllScreens;
+        return all.Length > 0 ? all : new[] { GetPrimaryMonitor() };
+    }
+
+    public double GetDpiScaleForMonitor(Screen monitor)
+    {
+        int cx = monitor.Bounds.Left + monitor.Bounds.Width / 2;
+        int cy = monitor.Bounds.Top + monitor.Bounds.Height / 2;
+        return Win32Api.GetDpiScaleForPoint(cx, cy);
+    }
+
+    public double GetPrimaryDpiScale() => GetDpiScaleForMonitor(GetPrimaryMonitor());
+
     public static PixelRect ToPixelRect(System.Drawing.Rectangle r)
         => new(r.Left, r.Top, r.Right, r.Bottom);
 
     public List<TrackedWindow> ScanVisibleWindowsOnMonitor(Screen monitor, bool foregroundOnly = false)
     {
         var workArea = ToPixelRect(monitor.WorkingArea);
+        return ScanVisibleWindowsInAreas(new[] { workArea }, foregroundOnly);
+    }
+
+    public List<TrackedWindow> ScanVisibleWindowsInAreas(IReadOnlyList<PixelRect> workAreas, bool foregroundOnly = false)
+    {
+        if (workAreas.Count == 0)
+            return new List<TrackedWindow>();
 
         if (foregroundOnly)
         {
-            return ScanForegroundWindowOnMonitor(workArea);
+            return ScanForegroundWindowInAreas(workAreas);
         }
 
         var result = new List<TrackedWindow>();
@@ -56,7 +78,7 @@ public sealed class DesktopWindowScanner
 
         Win32Api.EnumWindows((hWnd, _) =>
         {
-            if (ShouldIncludeWindow(hWnd, workArea, out var rect, out bool isMaximized))
+            if (ShouldIncludeWindow(hWnd, workAreas, out var rect, out bool isMaximized))
             {
                 result.Add(new TrackedWindow(hWnd, rect, isMaximized, zOrder++));
             }
@@ -74,7 +96,7 @@ public sealed class DesktopWindowScanner
                !Win32Api.IsWindowCloaked(hWnd);
     }
 
-    private List<TrackedWindow> ScanForegroundWindowOnMonitor(PixelRect workArea)
+    private List<TrackedWindow> ScanForegroundWindowInAreas(IReadOnlyList<PixelRect> workAreas)
     {
         var result = new List<TrackedWindow>(1);
         IntPtr fg = Win32Api.GetForegroundWindow();
@@ -87,7 +109,6 @@ public sealed class DesktopWindowScanner
                 string cls = Win32Api.GetClassNameString(fg);
                 if (ExcludedClasses.Contains(cls))
                 {
-                    // Clicked desktop / taskbar -> no active app window, crawl screen edges
                     _lastExternalForegroundHwnd = IntPtr.Zero;
                 }
                 else
@@ -95,11 +116,10 @@ public sealed class DesktopWindowScanner
                     _lastExternalForegroundHwnd = fg;
                 }
             }
-            // If pid == _currentPid (e.g., user opened our SettingsWindow), keep _lastExternalForegroundHwnd!
         }
 
         if (_lastExternalForegroundHwnd != IntPtr.Zero &&
-            ShouldIncludeWindow(_lastExternalForegroundHwnd, workArea, out var rect, out bool isMaximized))
+            ShouldIncludeWindow(_lastExternalForegroundHwnd, workAreas, out var rect, out bool isMaximized))
         {
             result.Add(new TrackedWindow(_lastExternalForegroundHwnd, rect, isMaximized, 0));
         }
@@ -107,7 +127,7 @@ public sealed class DesktopWindowScanner
         return result;
     }
 
-    private bool ShouldIncludeWindow(IntPtr hWnd, PixelRect workArea, out PixelRect rect, out bool isMaximized)
+    private bool ShouldIncludeWindow(IntPtr hWnd, IReadOnlyList<PixelRect> workAreas, out PixelRect rect, out bool isMaximized)
     {
         rect = default;
         isMaximized = false;
@@ -128,15 +148,12 @@ public sealed class DesktopWindowScanner
 
         long exStyle = Win32Api.GetWindowLongPtr(hWnd, Win32Api.GWL_EXSTYLE).ToInt64();
 
-        // Ignore click-through transparent overlays (HUDs, other widgets, wallpapers)
         if ((exStyle & Win32Api.WS_EX_LAYERED) != 0 && (exStyle & Win32Api.WS_EX_TRANSPARENT) != 0)
             return false;
 
-        // Ignore tool windows unless explicitly marked as an app window
         if ((exStyle & Win32Api.WS_EX_TOOLWINDOW) != 0 && (exStyle & Win32Api.WS_EX_APPWINDOW) == 0)
             return false;
 
-        // Ignore non-activating helper popups without title
         if ((exStyle & Win32Api.WS_EX_NOACTIVATE) != 0 && Win32Api.GetWindowTextLength(hWnd) == 0)
             return false;
 
@@ -151,8 +168,17 @@ public sealed class DesktopWindowScanner
         if (rect.Width < 80 || rect.Height < 50)
             return false;
 
-        var inter = rect.Intersect(workArea);
-        if (inter.IsEmpty || inter.Width < 30 || inter.Height < 30)
+        bool overlapsAny = false;
+        foreach (var wa in workAreas)
+        {
+            var inter = rect.Intersect(wa);
+            if (!inter.IsEmpty && inter.Width >= 30 && inter.Height >= 30)
+            {
+                overlapsAny = true;
+                break;
+            }
+        }
+        if (!overlapsAny)
             return false;
 
         isMaximized = Win32Api.IsZoomed(hWnd);

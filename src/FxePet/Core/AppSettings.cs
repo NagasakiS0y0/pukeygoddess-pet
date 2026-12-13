@@ -21,6 +21,7 @@ public sealed class AppSettings
     public double WriggleAmplitudePercent { get; set; } = 50.0;
     public double WriggleFrequencyHz { get; set; } = 2.0;
     public bool CornerTuckEnabled { get; set; } = true;
+    public bool MultiMonitorCrawlEnabled { get; set; } = false;
     public CrawlBoundaryMode BoundaryMode { get; set; } = CrawlBoundaryMode.AllWindowsOuterEmpty;
     public bool ClickThrough { get; set; } = false;
     public bool HideOnFullscreen { get; set; } = true;
