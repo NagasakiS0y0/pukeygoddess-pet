@@ -261,6 +261,15 @@ public partial class PetWindow : Window
         }
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        _lastWinSize = -1;
+        _lastWinX = int.MinValue;
+        _lastWinY = int.MinValue;
+        CanvasHost.ForceRedraw();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         if (_renderingHooked)

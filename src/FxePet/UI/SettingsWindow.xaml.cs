@@ -69,6 +69,11 @@ public partial class SettingsWindow : Window
         _bpmRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _bpmRefreshTimer.Tick += (_, _) => UpdateLiveBpmText();
         _bpmRefreshTimer.Start();
+        Closing += (_, _) =>
+        {
+            CommitAllPendingEdits();
+            FlushPendingSave();
+        };
         Closed += (_, _) =>
         {
             _selectedTabIndex = MainTabs.SelectedIndex;
@@ -168,8 +173,10 @@ public partial class SettingsWindow : Window
 
         int currentStage = _settings.GetDrinkTier(Math.Max(1, _settings.TodayDrinkCount));
         DrinkCountText.Text = $"今日已共饮：{_settings.TodayDrinkCount} 杯（当前 {currentStage} 阶段）";
-        Tier2CupsBox.Text = _settings.DrinkTier2MinCups.ToString();
-        Tier3CupsBox.Text = _settings.DrinkTier3MinCups.ToString();
+        if (!Tier2CupsBox.IsKeyboardFocused)
+            Tier2CupsBox.Text = _settings.DrinkTier2MinCups.ToString();
+        if (!Tier3CupsBox.IsKeyboardFocused)
+            Tier3CupsBox.Text = _settings.DrinkTier3MinCups.ToString();
 
         MusicDanceCheck.IsChecked = _settings.MusicDanceEnabled;
         BpmSyncCheck.IsChecked = _settings.BpmSyncEnabled;
@@ -473,7 +480,21 @@ public partial class SettingsWindow : Window
         _onSettingsChanged();
     }
 
-    private void CommitDrinkTierInputs()
+    private void CommitAllPendingEdits()
+    {
+        HeightStepper.CommitPendingEdit();
+        CropStepper.CommitPendingEdit();
+        BrightnessStepper.CommitPendingEdit();
+        OpacityStepper.CommitPendingEdit();
+        SpeedStepper.CommitPendingEdit();
+        WriggleAmpStepper.CommitPendingEdit();
+        WriggleFreqStepper.CommitPendingEdit();
+        ThirstyStepper.CommitPendingEdit();
+        RandomTurnStepper.CommitPendingEdit();
+        CommitDrinkTierInputs(onlyIfChanged: true);
+    }
+
+    private void CommitDrinkTierInputs(bool onlyIfChanged = false)
     {
         if (_initializing) return;
 
@@ -487,11 +508,21 @@ public partial class SettingsWindow : Window
         if (tier3 < tier2)
             tier3 = tier2;
 
+        bool changed = tier2 != _settings.DrinkTier2MinCups || tier3 != _settings.DrinkTier3MinCups;
+        if (onlyIfChanged && !changed)
+            return;
+
         _settings.DrinkTier2MinCups = tier2;
         _settings.DrinkTier3MinCups = tier3;
-        _settings.Save();
-        SyncControlsFromSettings();
-        _onSettingsChanged();
+        if (changed)
+        {
+            _settings.Save();
+            _onSettingsChanged();
+        }
+        Tier2CupsBox.Text = _settings.DrinkTier2MinCups.ToString();
+        Tier3CupsBox.Text = _settings.DrinkTier3MinCups.ToString();
+        int currentStage = _settings.GetDrinkTier(Math.Max(1, _settings.TodayDrinkCount));
+        DrinkCountText.Text = $"今日已共饮：{_settings.TodayDrinkCount} 杯（当前 {currentStage} 阶段）";
     }
 
     private void OnDrinkTierBoxLostFocus(object sender, RoutedEventArgs e)
@@ -566,6 +597,7 @@ public partial class SettingsWindow : Window
 
     private void OnResetClick(object sender, RoutedEventArgs e)
     {
+        System.Windows.Input.Keyboard.ClearFocus();
         _settings.PetHeightPx = 72.0;
         _settings.CrawlBottomCropPercent = 0.0;
         _settings.PetBrightnessPercent = 100.0;

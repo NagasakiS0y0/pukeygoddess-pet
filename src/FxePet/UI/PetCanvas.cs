@@ -314,6 +314,8 @@ public sealed class PetCanvas : FrameworkElement
     private ClipLibrary? _clipLibrary;
     private PetRenderSnapshot? _snapshot;
     private PetRenderSnapshot? _lastRendered;
+    private double _lastDpiX = -1.0;
+    private double _lastDpiY = -1.0;
 
     public PetCanvas()
     {
@@ -326,11 +328,24 @@ public sealed class PetCanvas : FrameworkElement
         _clipLibrary = clipLibrary;
     }
 
+    public void ForceRedraw()
+    {
+        _lastRendered = null;
+        _lastDpiX = -1.0;
+        _lastDpiY = -1.0;
+        InvalidateVisual();
+    }
+
     public void UpdateSnapshot(PetRenderSnapshot snapshot)
     {
         _snapshot = snapshot;
-        if (NeedsVisualRedraw(snapshot, _lastRendered))
+        var dpi = VisualTreeHelper.GetDpi(this);
+        bool dpiChanged = Math.Abs(dpi.DpiScaleX - _lastDpiX) > 0.001 ||
+                          Math.Abs(dpi.DpiScaleY - _lastDpiY) > 0.001;
+        if (dpiChanged || NeedsVisualRedraw(snapshot, _lastRendered))
         {
+            _lastDpiX = dpi.DpiScaleX;
+            _lastDpiY = dpi.DpiScaleY;
             _lastRendered = snapshot;
             InvalidateVisual();
         }

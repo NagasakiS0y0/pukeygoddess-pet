@@ -250,13 +250,21 @@ public sealed class PetController
 
     private void UpdateActiveMonitorForPosition(double x, double y)
     {
-        var mon = _scanner.GetMonitorForPoint((int)Math.Round(x), (int)Math.Round(y));
+        int px = (int)Math.Round(x);
+        int py = (int)Math.Round(y);
+        var b = _activeMonitor.Bounds;
+        // Fast O(1) interior check avoids calling Win32 MonitorFromPoint at 60~240Hz while on the same display
+        if (px > b.Left && px < b.Right - 1 && py > b.Top && py < b.Bottom - 1)
+            return;
+
+        var mon = _scanner.GetMonitorForPoint(px, py);
         if (mon.DeviceName != _activeMonitor.DeviceName)
         {
             _activeMonitor = mon;
             _bgMonitor = mon;
             double monDpi = _scanner.GetDpiScaleForMonitor(mon);
-            _targetDpiRatio = Math.Clamp(monDpi / Math.Max(0.5, _primaryDpiScale), 0.4, 2.5);
+            double primary = Volatile.Read(ref _primaryDpiScale);
+            Volatile.Write(ref _targetDpiRatio, Math.Clamp(monDpi / Math.Max(0.5, primary), 0.4, 2.5));
         }
     }
 
@@ -273,7 +281,16 @@ public sealed class PetController
                 double nowSec = sw.Elapsed.TotalSeconds;
                 var allMonitors = _scanner.GetAllMonitors();
                 double primaryDpi = _scanner.GetPrimaryDpiScale();
-                if (primaryDpi >= 0.5) _primaryDpiScale = primaryDpi;
+                if (primaryDpi >= 0.5) Volatile.Write(ref _primaryDpiScale, primaryDpi);
+
+                // Refresh live DPI ratio in case the user changed Windows display scaling at runtime
+                var trackedMon = _bgMonitor;
+                double activeMonDpi = _scanner.GetDpiScaleForMonitor(trackedMon);
+                double safePrimary = Math.Max(0.5, Volatile.Read(ref _primaryDpiScale));
+                if (activeMonDpi >= 0.5)
+                {
+                    Volatile.Write(ref _targetDpiRatio, Math.Clamp(activeMonDpi / safePrimary, 0.4, 2.5));
+                }
 
                 var workAreas = new List<PixelRect>(allMonitors.Length);
                 bool fsHidden = false;
@@ -546,7 +563,8 @@ public sealed class PetController
     {
         dt = Math.Clamp(dt, 0.001, 0.05);
         _elapsedSec += dt;
-        _visualDpiRatio += (_targetDpiRatio - _visualDpiRatio) * Math.Min(1.0, dt * 12.0);
+        double targetDpi = Volatile.Read(ref _targetDpiRatio);
+        _visualDpiRatio += (targetDpi - _visualDpiRatio) * Math.Min(1.0, dt * 12.0);
         SyncBackgroundConfig();
 
         // Consume latest off-thread desktop scan snapshot without ever blocking the UI thread!

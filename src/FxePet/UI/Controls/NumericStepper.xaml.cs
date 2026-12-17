@@ -88,7 +88,7 @@ public partial class NumericStepper : UserControl
         set => SetValue(DisplayOverrideProperty, value);
     }
 
-    public void SetValueSilently(double value)
+    public void SetValueSilently(double value, bool forceUpdateFocused = false)
     {
         double clamped = Normalize(value);
         _suppressEvent = true;
@@ -96,8 +96,7 @@ public partial class NumericStepper : UserControl
         {
             if (Math.Abs(Value - clamped) > 1e-6)
                 Value = clamped;
-            else
-                RefreshDisplay();
+            RefreshDisplay(forceUpdateFocused);
         }
         finally
         {
@@ -105,10 +104,18 @@ public partial class NumericStepper : UserControl
         }
     }
 
+    public void CommitPendingEdit()
+    {
+        if (InputBox != null && InputBox.IsKeyboardFocused && !InputBox.IsReadOnly)
+        {
+            CommitText();
+        }
+    }
+
     private static void OnValuePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not NumericStepper ctrl) return;
-        ctrl.RefreshDisplay();
+        ctrl.RefreshDisplay(forceUpdateFocused: !ctrl._suppressEvent);
         if (!ctrl._suppressEvent)
         {
             ctrl.ValueChanged?.Invoke(ctrl, (double)e.NewValue);
@@ -118,7 +125,7 @@ public partial class NumericStepper : UserControl
     private static void OnVisualPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is NumericStepper ctrl)
-            ctrl.RefreshDisplay();
+            ctrl.RefreshDisplay(forceUpdateFocused: false);
     }
 
     private double Normalize(double raw)
@@ -127,7 +134,7 @@ public partial class NumericStepper : UserControl
         return Math.Round(clamped, Math.Clamp(Decimals, 0, 3), MidpointRounding.AwayFromZero);
     }
 
-    private void RefreshDisplay()
+    private void RefreshDisplay(bool forceUpdateFocused = false)
     {
         if (InputBox == null || SuffixText == null) return;
 
@@ -148,7 +155,7 @@ public partial class NumericStepper : UserControl
 
         string fmt = Decimals > 0 ? $"F{Decimals}" : "0";
         string formatted = Value.ToString(fmt, CultureInfo.InvariantCulture);
-        if (!InputBox.IsKeyboardFocused || InputBox.Text != formatted)
+        if (forceUpdateFocused || !InputBox.IsKeyboardFocused)
         {
             InputBox.Text = formatted;
         }
@@ -180,7 +187,7 @@ public partial class NumericStepper : UserControl
         }
         else
         {
-            RefreshDisplay();
+            RefreshDisplay(forceUpdateFocused: true);
         }
     }
 
@@ -201,11 +208,11 @@ public partial class NumericStepper : UserControl
             if (Math.Abs(clamped - Value) > 1e-6)
                 Value = clamped;
             else
-                RefreshDisplay();
+                RefreshDisplay(forceUpdateFocused: true);
         }
         else
         {
-            RefreshDisplay();
+            RefreshDisplay(forceUpdateFocused: true);
         }
     }
 
@@ -249,7 +256,7 @@ public partial class NumericStepper : UserControl
         }
         else if (e.Key == Key.Escape)
         {
-            RefreshDisplay();
+            RefreshDisplay(forceUpdateFocused: true);
             InputBox.SelectAll();
             e.Handled = true;
         }
