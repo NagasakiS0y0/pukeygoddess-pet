@@ -40,6 +40,21 @@ public static class AppUpdater
     public const string ReleasesDownloadBaseUrl = "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases/download";
     public const string ReleasesPageUrl = "https://github.com/NagasakiS0y0/pukeygoddess-pet/releases";
 
+    private static readonly HashSet<string> AllowedReleaseHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
+    };
+
+    private static bool IsAllowedGitHubUri(Uri? uri)
+    {
+        return uri != null &&
+               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+               AllowedReleaseHosts.Contains(uri.Host);
+    }
+
     // No-auto-redirect client to read GitHub's 302 Location header without touching rate-limited api.github.com!
     private static readonly HttpClient RedirectProbeHttp = CreateHttpClient(TimeSpan.FromSeconds(12), allowAutoRedirect: false);
     private static readonly HttpClient DownloadHttp = CreateHttpClient(TimeSpan.FromMinutes(10), allowAutoRedirect: true);
@@ -120,6 +135,18 @@ public static class AppUpdater
             string htmlUrl = redirectUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                 ? redirectUrl
                 : $"https://github.com{redirectUrl}";
+            if (!Uri.TryCreate(htmlUrl, UriKind.Absolute, out var releaseUri) ||
+                !IsAllowedGitHubUri(releaseUri) ||
+                !releaseUri.AbsolutePath.Contains("/NagasakiS0y0/pukeygoddess-pet/releases/tag/", StringComparison.OrdinalIgnoreCase))
+            {
+                return new UpdateCheckResult
+                {
+                    Success = false,
+                    CurrentVersionText = CurrentVersionTag,
+                    IsStandaloneEdition = isStandalone,
+                    ErrorMessage = "检测到异常的更新跳转地址，已拒绝继续"
+                };
+            }
 
             string[] candidateNames = isStandalone
                 ? new[]
@@ -154,7 +181,7 @@ public static class AppUpdater
                         using var headReq = new HttpRequestMessage(HttpMethod.Head, probeUrl);
                         using var headResp = await DownloadHttp.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead, ct);
                         anyHttpResponse = true;
-                        if (headResp.IsSuccessStatusCode)
+                        if (headResp.IsSuccessStatusCode && IsAllowedGitHubUri(headResp.RequestMessage?.RequestUri))
                         {
                             resolvedName = name;
                             resolvedUrl = probeUrl;
@@ -255,8 +282,25 @@ public static class AppUpdater
             if (File.Exists(targetFile))
                 File.Delete(targetFile);
 
-            using var resp = await DownloadHttp.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!Uri.TryCreate(info.DownloadUrl, UriKind.Absolute, out var dlUri) || !IsAllowedGitHubUri(dlUri))
+            {
+                return new UpdateDownloadOutcome
+                {
+                    Success = false,
+                    ErrorMessage = "下载地址不在受信任的 GitHub 域名白名单内，已拒绝下载。"
+                };
+            }
+
+            using var resp = await DownloadHttp.GetAsync(dlUri, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
+            if (!IsAllowedGitHubUri(resp.RequestMessage?.RequestUri))
+            {
+                return new UpdateDownloadOutcome
+                {
+                    Success = false,
+                    ErrorMessage = "下载跳转至非 GitHub 域名，已中止下载。"
+                };
+            }
 
             long totalBytes = resp.Content.Headers.ContentLength ?? info.AssetSizeBytes;
             await using (var netStream = await resp.Content.ReadAsStreamAsync(ct))
@@ -335,7 +379,14 @@ public static class AppUpdater
     {
         try
         {
-            Process.Start(new ProcessStartInfo(string.IsNullOrWhiteSpace(url) ? ReleasesPageUrl : url)
+            string target = ReleasesPageUrl;
+            if (!string.IsNullOrWhiteSpace(url) &&
+                Uri.TryCreate(url, UriKind.Absolute, out var parsed) &&
+                IsAllowedGitHubUri(parsed))
+            {
+                target = parsed.AbsoluteUri;
+            }
+            Process.Start(new ProcessStartInfo(target)
             {
                 UseShellExecute = true
             });

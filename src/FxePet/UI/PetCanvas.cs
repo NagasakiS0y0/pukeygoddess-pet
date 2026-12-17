@@ -19,6 +19,7 @@ public static class PetSpriteRenderer
     private static readonly SolidColorBrush StarAltBrush = CreateFrozenBrush(Color.FromRgb(255, 168, 196));
     private static readonly SolidColorBrush DimBlackBrush = CreateFrozenBrush(Color.FromRgb(0, 0, 0));
     private static readonly SolidColorBrush LiftWhiteBrush = CreateFrozenBrush(Color.FromRgb(255, 255, 255));
+    private static readonly SolidColorBrush HitboxBrush = CreateFrozenBrush(Color.FromArgb(2, 0, 0, 0));
     private static readonly Pen InkOutlinePen = CreateFrozenPen(Color.FromRgb(26, 18, 22), 1.6);
     private static readonly Pen OrbitPen = CreateFrozenPen(Color.FromArgb(150, 255, 232, 130), 1.4, dashed: true);
 
@@ -64,7 +65,8 @@ public static class PetSpriteRenderer
         double scaleX,
         double scaleY,
         double canvasWidth,
-        double canvasHeight)
+        double canvasHeight,
+        bool expandThirstyHitbox = false)
     {
         if (!snapshot.Visible)
             return;
@@ -114,6 +116,22 @@ public static class PetSpriteRenderer
         double sy = snapshot.SquashY;
         dc.PushTransform(new ScaleTransform(sx, sy, 0, 0));
 
+        // Stable invisible clickable envelope while waiting to drink (drawn OUTSIDE PushOpacity so low opacity
+        // never drops alpha=2 below hit-test threshold; disabled on LiveCaptureWindow to keep OBS capture pure).
+        if (expandThirstyHitbox && snapshot.State == PetState.Thirsty)
+        {
+            var hitRect = new Rect(-w * 0.54, -h * 1.04, w * 1.08, h * 1.08);
+            double hitRadius = Math.Min(w, h) * 0.18;
+            dc.DrawRoundedRectangle(HitboxBrush, null, hitRect, hitRadius, hitRadius);
+        }
+
+        double petOpacity = Math.Clamp(snapshot.Opacity, 0.15, 1.0);
+        bool pushedOpacity = petOpacity < 0.995;
+        if (pushedOpacity)
+        {
+            dc.PushOpacity(petOpacity);
+        }
+
         double cropRatio = Math.Clamp(snapshot.BottomCropRatio, 0.0, 0.60);
         bool isEdgeSeated = snapshot.State != PetState.Falling && snapshot.State != PetState.Dragging;
         double seatPx = isEdgeSeated ? 1.0 * scaleY : 0.0;
@@ -146,6 +164,11 @@ public static class PetSpriteRenderer
             DrawImageWithBrightness(dc, frame, drawRect, snapshot.Brightness);
         }
 
+        if (pushedOpacity)
+        {
+            dc.Pop(); // Opacity
+        }
+
         dc.Pop(); // Scale
         dc.Pop(); // Rotate
         dc.Pop(); // Translate
@@ -157,7 +180,7 @@ public static class PetSpriteRenderer
 
         if (snapshot.DizzyIntensity > 0.01)
         {
-            DrawDizzyStars(dc, anchorLocalX, anchorLocalY - h * 1.12, w, h, snapshot.DizzyPhaseRad, snapshot.DizzyIntensity);
+            DrawDizzyStars(dc, anchorLocalX, anchorLocalY - h * 1.12, w, h, snapshot.DizzyPhaseRad, snapshot.DizzyIntensity * petOpacity);
         }
     }
 
@@ -327,6 +350,7 @@ public sealed class PetCanvas : FrameworkElement
             Math.Abs(a.RenderHeight - b.RenderHeight) > 0.05 ||
             Math.Abs(a.BottomCropRatio - b.BottomCropRatio) > 0.001 ||
             Math.Abs(a.Brightness - b.Brightness) > 0.005 ||
+            Math.Abs(a.Opacity - b.Opacity) > 0.005 ||
             Math.Abs(a.RotationDeg - b.RotationDeg) > 0.05 ||
             Math.Abs(a.SquashX - b.SquashX) > 0.002 ||
             Math.Abs(a.SquashY - b.SquashY) > 0.002 ||
@@ -369,6 +393,7 @@ public sealed class PetCanvas : FrameworkElement
             scaleX: invDpiX,
             scaleY: invDpiY,
             canvasWidth: ActualWidth,
-            canvasHeight: ActualHeight);
+            canvasHeight: ActualHeight,
+            expandThirstyHitbox: true);
     }
 }

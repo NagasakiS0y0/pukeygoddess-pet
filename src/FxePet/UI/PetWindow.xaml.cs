@@ -115,11 +115,13 @@ public partial class PetWindow : Window
         if (Cursor != desiredCursor)
             Cursor = desiredCursor;
 
-        // Keep host window size CONSTANT during crawling/wriggling/dizzy (independent of per-frame SquashX/Y)
-        // so WPF AllowsTransparency never reallocates its layered surface mid-animation (eliminating flicker!).
+        // Keep host window size CONSTANT per mode (independent of per-frame SquashX/Y)
+        // so WPF AllowsTransparency never reallocates its layered surface mid-animation (eliminating flicker!),
+        // while keeping the envelope tight to minimize off-screen layered surface RAM.
+        double crawlEnvelope = _settings.WriggleCrawlEnabled ? 3.25 : 2.55;
         double neededPx = snapshot.ActiveClipId != null
-            ? Math.Max(snapshot.RenderWidth * 1.30, snapshot.RenderHeight * 2.55)
-            : Math.Max(snapshot.RenderWidth, snapshot.RenderHeight) * 4.10;
+            ? Math.Max(snapshot.RenderWidth * 1.25, snapshot.RenderHeight * 2.35)
+            : Math.Max(snapshot.RenderWidth, snapshot.RenderHeight) * crawlEnvelope;
 
         int targetWinSizePx = (int)Math.Ceiling(neededPx);
         if (targetWinSizePx % 2 != 0) targetWinSizePx++;
@@ -199,7 +201,8 @@ public partial class PetWindow : Window
             {
                 int dx = pt.X - _mouseDownX;
                 int dy = pt.Y - _mouseDownY;
-                if (dx * dx + dy * dy >= 36) // >= 6px movement begins dragging
+                int dragThresholdSq = _controller.State == PetState.Thirsty ? 100 : 36; // Thirsty: 10px, normal: 6px
+                if (dx * dx + dy * dy >= dragThresholdSq)
                 {
                     _dragStarted = true;
                     _controller.BeginDrag(pt.X, pt.Y);

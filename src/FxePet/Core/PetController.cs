@@ -1,6 +1,5 @@
 using FxePet.Geometry;
 using FxePet.Native;
-using System.Windows.Forms;
 
 namespace FxePet.Core;
 
@@ -33,6 +32,7 @@ public sealed class PetRenderSnapshot
     public double RenderHeight { get; init; }
     public double BottomCropRatio { get; init; }
     public double Brightness { get; init; } = 1.0;
+    public double Opacity { get; init; } = 1.0;
     public double RotationDeg { get; init; }
     public bool FlipHorizontal { get; init; }
     public double SquashX { get; init; } = 1.0;
@@ -63,7 +63,7 @@ public sealed class PetController
     private readonly CancellationTokenSource _bgCts = new();
     private readonly Thread _bgScanThread;
     private readonly object _bgSync = new();
-    private volatile Screen _bgMonitor;
+    private volatile MonitorInfo _bgMonitor;
     private volatile bool _bgMultiMonitor;
     private volatile bool _bgForegroundOnly;
     private volatile bool _bgHideFullscreen;
@@ -81,8 +81,11 @@ public sealed class PetController
 
     private AudioFilterStatus _latestAudioStatus;
 
-    private Screen _activeMonitor;
+    private MonitorInfo _activeMonitor;
     private DesktopContourResult _contour;
+    private List<PixelRect>? _lastContourWorkAreas;
+    private List<TrackedWindow>? _lastContourWindows;
+    private double _lastContourGapThreshold = -1.0;
 
     // Crawling state
     private BoundaryLoop? _currentLoop;
@@ -281,7 +284,7 @@ public sealed class PetController
                     {
                         if (_bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(m))
                             continue;
-                        workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+                        workAreas.Add(m.WorkingArea);
                     }
 
                     if (workAreas.Count == 0)
@@ -289,7 +292,7 @@ public sealed class PetController
                         // Every monitor is currently running a fullscreen app -> hide pet
                         fsHidden = true;
                         foreach (var m in allMonitors)
-                            workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+                            workAreas.Add(m.WorkingArea);
                     }
                 }
                 else
@@ -308,7 +311,7 @@ public sealed class PetController
                     }
                     if (!stillConnected) monitor = _scanner.GetPrimaryMonitor();
 
-                    workAreas.Add(DesktopWindowScanner.ToPixelRect(monitor.WorkingArea));
+                    workAreas.Add(monitor.WorkingArea);
                     fsHidden = _bgHideFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(monitor);
                 }
 
@@ -399,7 +402,7 @@ public sealed class PetController
         _pendingThirstyOnFloor = false;
 
         int cupCount = _settings.IncrementDrinkCount();
-        _currentDrinkTier = AppSettings.GetDrinkTier(cupCount);
+        _currentDrinkTier = _settings.GetDrinkTier(cupCount);
         string toastClip = $"toast_{_currentDrinkTier}";
 
         StartClipState(PetState.DrinkingToast, toastClip, loop: false);
@@ -553,10 +556,10 @@ public sealed class PetController
         }
 
         // Periodically evict idle decoded event clip bitmaps to keep RAM lean
-        if (_elapsedSec - _lastCacheEvictSec >= 5.0)
+        if (_elapsedSec - _lastCacheEvictSec >= 3.0)
         {
             _lastCacheEvictSec = _elapsedSec;
-            _clipLibrary.EvictIdleClips(_elapsedSec, idleSeconds: 15.0, keepClipId: _activeClipId);
+            _clipLibrary.EvictIdleClips(_elapsedSec, idleSeconds: 5.0, keepClipId: _activeClipId);
         }
 
         // Read off-thread WASAPI per-process audio filter status (zero UI-thread COM calls!)
@@ -701,6 +704,7 @@ public sealed class PetController
             RenderHeight = renderH,
             BottomCropRatio = bottomCropRatio,
             Brightness = Math.Clamp(_settings.PetBrightnessPercent / 100.0, 0.30, 1.40),
+            Opacity = Math.Clamp(_settings.PetOpacityPercent / 100.0, 0.15, 1.0),
             RotationDeg = _visualRotationDeg,
             FlipHorizontal = flipH,
             SquashX = _squashX,
@@ -947,6 +951,30 @@ public sealed class PetController
         _clipHoldingEnd = false;
     }
 
+    private bool IsContourInputUnchanged(List<PixelRect> workAreas, List<TrackedWindow> windows, double gapThreshold)
+    {
+        if (_lastContourWorkAreas == null || _lastContourWindows == null)
+            return false;
+        if (Math.Abs(gapThreshold - _lastContourGapThreshold) >= 0.5)
+            return false;
+        if (workAreas.Count != _lastContourWorkAreas.Count || windows.Count != _lastContourWindows.Count)
+            return false;
+
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            if (workAreas[i] != _lastContourWorkAreas[i])
+                return false;
+        }
+        for (int i = 0; i < windows.Count; i++)
+        {
+            var a = windows[i];
+            var b = _lastContourWindows[i];
+            if (a.Hwnd != b.Hwnd || a.Rect != b.Rect || a.IsMaximized != b.IsMaximized)
+                return false;
+        }
+        return true;
+    }
+
     private DesktopContourResult ScanCurrentMonitorSync()
     {
         bool fgOnly = _settings.BoundaryMode == CrawlBoundaryMode.ForegroundWindowAndScreen;
@@ -958,20 +986,24 @@ public sealed class PetController
             {
                 if (_settings.HideOnFullscreen && _scanner.IsFullscreenAppActiveOnMonitor(m))
                     continue;
-                workAreas.Add(DesktopWindowScanner.ToPixelRect(m.WorkingArea));
+                workAreas.Add(m.WorkingArea);
             }
         }
 
         if (workAreas.Count == 0)
         {
-            workAreas.Add(DesktopWindowScanner.ToPixelRect(_activeMonitor.WorkingArea));
+            workAreas.Add(_activeMonitor.WorkingArea);
         }
 
         var windows = _scanner.ScanVisibleWindowsInAreas(workAreas, foregroundOnly: fgOnly);
         _motionTracker.Update(windows, _elapsedSec);
 
         double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
-        return ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
+        var built = ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
+        _lastContourWorkAreas = workAreas;
+        _lastContourWindows = windows;
+        _lastContourGapThreshold = gapThreshold;
+        return built;
     }
 
     private bool IsStandingOnEdgeState() =>
@@ -1011,10 +1043,35 @@ public sealed class PetController
 
         _motionTracker.Update(windows, _elapsedSec);
         double gapThreshold = Math.Max(22.0, VisibleCrawlHeight * 1.12);
-        _contour = ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
+        bool contourChanged = !IsContourInputUnchanged(workAreas, windows, gapThreshold);
+        if (contourChanged)
+        {
+            _contour = ContourBuilder.BuildMultiMonitor(workAreas, windows, gapThreshold);
+            _lastContourWorkAreas = workAreas;
+            _lastContourWindows = windows;
+            _lastContourGapThreshold = gapThreshold;
+        }
 
         if (State == PetState.Falling)
             return;
+
+        if (!contourChanged && _currentLoop != null && _currentSegment != null && State != PetState.Dizzy)
+        {
+            // Desktop geometry is completely unchanged; only check pending shake events and skip redundant re-projection
+            if (wasAttachedToWindow &&
+                _settings.ShakeDropEnabled &&
+                State != PetState.DrinkingToast &&
+                State != PetState.DrinkingResult &&
+                _motionTracker.TryConsumeShakeEvent(prevHwnd, _elapsedSec, out double shakeVx))
+            {
+                TriggerFall(
+                    initialVx: shakeVx,
+                    initialVy: -260.0,
+                    ignoreWindowFloorsSec: 0.45,
+                    ignoreHwnd: prevHwnd);
+            }
+            return;
+        }
 
         if (State == PetState.Dizzy)
         {
@@ -1117,8 +1174,12 @@ public sealed class PetController
 
         if (_settings.RandomTurnaround && _elapsedSec >= _nextRandomTurnSec)
         {
-            _direction = -_direction;
             ScheduleNextRandomTurn();
+            double chance = Math.Clamp(_settings.RandomTurnaroundChancePercent, 0.0, 100.0);
+            if (chance > 0.0 && _rng.NextDouble() * 100.0 < chance)
+            {
+                _direction = -_direction;
+            }
         }
 
         // Random crawl speed mode (20 ~ 600 px/s with smooth acceleration transitions)
@@ -1615,7 +1676,8 @@ public sealed class PetController
 
     private void ScheduleNextRandomTurn()
     {
-        _nextRandomTurnSec = _elapsedSec + 12.0 + _rng.NextDouble() * 20.0;
+        // Periodic probability check every 6~10s (mean 8s); at default 35% chance, mean interval is ~22.8s.
+        _nextRandomTurnSec = _elapsedSec + 6.0 + _rng.NextDouble() * 4.0;
     }
 
     private void ScheduleNextRandomSpeed(bool immediate)

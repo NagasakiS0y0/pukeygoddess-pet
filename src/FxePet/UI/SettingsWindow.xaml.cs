@@ -21,9 +21,8 @@ public partial class SettingsWindow : Window
     private readonly DispatcherTimer _debouncedSaveTimer;
     private CancellationTokenSource? _updateCts;
     private UpdateCheckResult? _latestUpdateResult;
-    private static bool _appearanceExpanded = true;
-    private static bool _interactionExpanded = true;
-    private static bool _systemExpanded = true;
+
+    private static int _selectedTabIndex;
 
     private bool _initializing = true;
     private bool _pendingSave;
@@ -59,9 +58,7 @@ public partial class SettingsWindow : Window
             FlushPendingSave();
         };
 
-        AppearanceSection.IsExpanded = _appearanceExpanded;
-        InteractionSection.IsExpanded = _interactionExpanded;
-        SystemSection.IsExpanded = _systemExpanded;
+        MainTabs.SelectedIndex = Math.Clamp(_selectedTabIndex, 0, MainTabs.Items.Count - 1);
 
         SyncControlsFromSettings();
         if (_settings.AudioWhitelistEnabled)
@@ -74,9 +71,7 @@ public partial class SettingsWindow : Window
         _bpmRefreshTimer.Start();
         Closed += (_, _) =>
         {
-            _appearanceExpanded = AppearanceSection.IsExpanded;
-            _interactionExpanded = InteractionSection.IsExpanded;
-            _systemExpanded = SystemSection.IsExpanded;
+            _selectedTabIndex = MainTabs.SelectedIndex;
             _bpmRefreshTimer.Stop();
             _debouncedSaveTimer.Stop();
             _updateCts?.Cancel();
@@ -130,34 +125,36 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private static string FormatCropLabel(double pct) => $"{(int)Math.Round(pct)}%";
-
     public void SyncControlsFromSettings()
     {
         _initializing = true;
         _settings.EnsureDrinkDateCurrent();
 
         HeightSlider.Value = _settings.PetHeightPx;
-        HeightValueText.Text = $"{(int)_settings.PetHeightPx} px";
+        HeightStepper.SetValueSilently(_settings.PetHeightPx);
 
         CropSlider.Value = _settings.CrawlBottomCropPercent;
-        CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
+        CropStepper.SetValueSilently(_settings.CrawlBottomCropPercent);
 
         BrightnessSlider.Value = _settings.PetBrightnessPercent;
-        BrightnessValueText.Text = $"{(int)Math.Round(_settings.PetBrightnessPercent)}%";
+        BrightnessStepper.SetValueSilently(_settings.PetBrightnessPercent);
+
+        OpacitySlider.Value = _settings.PetOpacityPercent;
+        OpacityStepper.SetValueSilently(_settings.PetOpacityPercent);
 
         SpeedSlider.Value = _settings.CrawlSpeedPxPerSec;
         SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
-        SpeedValueText.Text = _settings.RandomCrawlSpeedEnabled ? "随机" : $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        SpeedStepper.DisplayOverride = _settings.RandomCrawlSpeedEnabled ? "随机" : null;
+        SpeedStepper.SetValueSilently(_settings.CrawlSpeedPxPerSec);
         RandomSpeedCheck.IsChecked = _settings.RandomCrawlSpeedEnabled;
 
         CrawlNormalRadio.IsChecked = !_settings.WriggleCrawlEnabled;
         CrawlWriggleRadio.IsChecked = _settings.WriggleCrawlEnabled;
 
         WriggleAmpSlider.Value = _settings.WriggleAmplitudePercent;
-        WriggleAmpValueText.Text = $"{(int)Math.Round(_settings.WriggleAmplitudePercent)}%";
+        WriggleAmpStepper.SetValueSilently(_settings.WriggleAmplitudePercent);
         WriggleFreqSlider.Value = _settings.WriggleFrequencyHz;
-        WriggleFreqValueText.Text = $"{_settings.WriggleFrequencyHz:0.0} 次/秒";
+        WriggleFreqStepper.SetValueSilently(_settings.WriggleFrequencyHz);
         WriggleAmpPanel.Visibility = _settings.WriggleCrawlEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         BoundaryAllRadio.IsChecked = _settings.BoundaryMode == CrawlBoundaryMode.AllWindowsOuterEmpty;
@@ -167,10 +164,12 @@ public partial class SettingsWindow : Window
 
         double minM = Math.Clamp(Math.Round(_settings.ThirstyMinMinutes), 1, 15);
         ThirstySlider.Value = minM;
-        ThirstyIntervalText.Text = $"{_settings.ThirstyMinMinutes:0.#} ~ {_settings.ThirstyMaxMinutes:0.#} 分钟";
+        ThirstyStepper.SetValueSilently(minM);
 
-        int currentStage = AppSettings.GetDrinkTier(Math.Max(1, _settings.TodayDrinkCount));
+        int currentStage = _settings.GetDrinkTier(Math.Max(1, _settings.TodayDrinkCount));
         DrinkCountText.Text = $"今日已共饮：{_settings.TodayDrinkCount} 杯（当前 {currentStage} 阶段）";
+        Tier2CupsBox.Text = _settings.DrinkTier2MinCups.ToString();
+        Tier3CupsBox.Text = _settings.DrinkTier3MinCups.ToString();
 
         MusicDanceCheck.IsChecked = _settings.MusicDanceEnabled;
         BpmSyncCheck.IsChecked = _settings.BpmSyncEnabled;
@@ -181,8 +180,12 @@ public partial class SettingsWindow : Window
 
         ThirstyEventCheck.IsChecked = _settings.ThirstyEventEnabled;
         AlwaysHappyDrinkCheck.IsChecked = _settings.AlwaysHappyDrink;
-        ClickThroughCheck.IsChecked = _settings.ClickThrough;
         RandomTurnCheck.IsChecked = _settings.RandomTurnaround;
+        RandomTurnSlider.Value = _settings.RandomTurnaroundChancePercent;
+        RandomTurnStepper.SetValueSilently(_settings.RandomTurnaroundChancePercent);
+        RandomTurnPanel.Visibility = _settings.RandomTurnaround ? Visibility.Visible : Visibility.Collapsed;
+
+        ClickThroughCheck.IsChecked = _settings.ClickThrough;
         ShakeDropCheck.IsChecked = _settings.ShakeDropEnabled;
         HideFullscreenCheck.IsChecked = _settings.HideOnFullscreen;
         LiveCaptureCheck.IsChecked = _settings.LiveCaptureEnabled;
@@ -204,14 +207,12 @@ public partial class SettingsWindow : Window
         var orderedNames = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Currently outputting audio apps first (easiest to spot & toggle!)
         foreach (var app in liveApps)
         {
             string norm = AudioSessionFilter.NormalizeProcessName(app.ProcessName);
             if (seen.Add(norm)) orderedNames.Add(norm);
         }
 
-        // 2. Saved whitelist entries
         foreach (var saved in _settings.AudioWhitelistApps)
         {
             string norm = AudioSessionFilter.NormalizeProcessName(saved);
@@ -225,7 +226,7 @@ public partial class SettingsWindow : Window
             bool isAudibleNow = liveMap.TryGetValue(procName, out var live) && live.PeakLevel >= 0.005f;
             string label = isAudibleNow ? $"{procName}  ●" : procName;
 
-            var cb = new System.Windows.Controls.CheckBox
+            var cb = new CheckBox
             {
                 Content = label,
                 IsChecked = isChecked,
@@ -233,8 +234,8 @@ public partial class SettingsWindow : Window
                 Margin = new Thickness(0, 2, 0, 2),
                 FontSize = 12,
                 Foreground = isAudibleNow
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(247, 168, 190))
-                    : new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 220, 228))
+                    ? new SolidColorBrush(Color.FromRgb(247, 168, 190))
+                    : new SolidColorBrush(Color.FromRgb(220, 220, 228))
             };
             cb.Click += OnWhitelistItemToggled;
             WhitelistItemsHost.Children.Add(cb);
@@ -243,7 +244,7 @@ public partial class SettingsWindow : Window
 
     private void OnWhitelistItemToggled(object sender, RoutedEventArgs e)
     {
-        if (sender is not System.Windows.Controls.CheckBox cb || cb.Tag is not string procName)
+        if (sender is not CheckBox cb || cb.Tag is not string procName)
             return;
 
         if (cb.IsChecked == true)
@@ -297,75 +298,221 @@ public partial class SettingsWindow : Window
         UpdateLiveBpmText();
     }
 
-    private void OnHeightChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void SetSliderSilently(Slider slider, double value)
+    {
+        bool prev = _initializing;
+        _initializing = true;
+        slider.Value = value;
+        _initializing = prev;
+    }
+
+    private void OnHeightSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_initializing) return;
-        _settings.PetHeightPx = Math.Round(HeightSlider.Value);
-        HeightValueText.Text = $"{(int)_settings.PetHeightPx} px";
+        double v = Math.Round(HeightSlider.Value);
+        _settings.PetHeightPx = v;
+        HeightStepper.SetValueSilently(v);
         ScheduleDebouncedSave();
     }
 
-    private void OnCropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnHeightStepperChanged(object? sender, double v)
     {
         if (_initializing) return;
-        _settings.CrawlBottomCropPercent = Math.Round(CropSlider.Value);
-        CropValueText.Text = FormatCropLabel(_settings.CrawlBottomCropPercent);
+        _settings.PetHeightPx = v;
+        SetSliderSilently(HeightSlider, v);
         ScheduleDebouncedSave();
     }
 
-    private void OnBrightnessChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnCropSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_initializing) return;
-        _settings.PetBrightnessPercent = Math.Round(BrightnessSlider.Value);
-        BrightnessValueText.Text = $"{(int)_settings.PetBrightnessPercent}%";
+        double v = Math.Round(CropSlider.Value);
+        _settings.CrawlBottomCropPercent = v;
+        CropStepper.SetValueSilently(v);
         ScheduleDebouncedSave();
     }
 
-    private void OnSpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnCropStepperChanged(object? sender, double v)
     {
         if (_initializing) return;
-        _settings.CrawlSpeedPxPerSec = Math.Round(SpeedSlider.Value);
-        SpeedValueText.Text = $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        _settings.CrawlBottomCropPercent = v;
+        SetSliderSilently(CropSlider, v);
         ScheduleDebouncedSave();
     }
 
-    private void OnThirstyIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnBrightnessSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_initializing) return;
-        double minM = Math.Round(ThirstySlider.Value);
-        double maxM = Math.Round(minM * 1.8, 1);
-        _settings.ThirstyMinMinutes = minM;
-        _settings.ThirstyMaxMinutes = maxM;
-        ThirstyIntervalText.Text = $"{minM:0.#} ~ {maxM:0.#} 分钟";
+        double v = Math.Round(BrightnessSlider.Value);
+        _settings.PetBrightnessPercent = v;
+        BrightnessStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnBrightnessStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.PetBrightnessPercent = v;
+        SetSliderSilently(BrightnessSlider, v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnOpacitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(OpacitySlider.Value);
+        _settings.PetOpacityPercent = v;
+        OpacityStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnOpacityStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.PetOpacityPercent = v;
+        SetSliderSilently(OpacitySlider, v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnSpeedSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(SpeedSlider.Value);
+        _settings.CrawlSpeedPxPerSec = v;
+        SpeedStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnSpeedStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.CrawlSpeedPxPerSec = v;
+        SetSliderSilently(SpeedSlider, v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnWriggleAmpSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(WriggleAmpSlider.Value);
+        _settings.WriggleAmplitudePercent = v;
+        WriggleAmpStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnWriggleAmpStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.WriggleAmplitudePercent = v;
+        SetSliderSilently(WriggleAmpSlider, v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnWriggleFreqSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(WriggleFreqSlider.Value, 1);
+        _settings.WriggleFrequencyHz = v;
+        WriggleFreqStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnWriggleFreqStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.WriggleFrequencyHz = v;
+        SetSliderSilently(WriggleFreqSlider, v);
+        ScheduleDebouncedSave();
+    }
+
+    private void ApplyThirstyMinutes(double minM)
+    {
+        double rounded = Math.Clamp(Math.Round(minM), 1, 15);
+        _settings.ThirstyMinMinutes = rounded;
+        _settings.ThirstyMaxMinutes = Math.Round(rounded * 1.8, 1);
         _onThirstyIntervalChanged();
+        ScheduleDebouncedSave();
+    }
+
+    private void OnThirstySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(ThirstySlider.Value);
+        ThirstyStepper.SetValueSilently(v);
+        ApplyThirstyMinutes(v);
+    }
+
+    private void OnThirstyStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        SetSliderSilently(ThirstySlider, v);
+        ApplyThirstyMinutes(v);
+    }
+
+    private void OnRandomTurnSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing) return;
+        double v = Math.Round(RandomTurnSlider.Value);
+        _settings.RandomTurnaroundChancePercent = v;
+        RandomTurnStepper.SetValueSilently(v);
+        ScheduleDebouncedSave();
+    }
+
+    private void OnRandomTurnStepperChanged(object? sender, double v)
+    {
+        if (_initializing) return;
+        _settings.RandomTurnaroundChancePercent = v;
+        SetSliderSilently(RandomTurnSlider, v);
         ScheduleDebouncedSave();
     }
 
     private void OnResetDrinksClick(object sender, RoutedEventArgs e)
     {
         _settings.ResetDrinkCount();
-        AppearanceSection.IsExpanded = _appearanceExpanded;
-        InteractionSection.IsExpanded = _interactionExpanded;
-        SystemSection.IsExpanded = _systemExpanded;
-
         SyncControlsFromSettings();
         _onSettingsChanged();
     }
 
-    private void OnWriggleAmpChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void CommitDrinkTierInputs()
     {
         if (_initializing) return;
-        _settings.WriggleAmplitudePercent = Math.Round(WriggleAmpSlider.Value);
-        WriggleAmpValueText.Text = $"{(int)_settings.WriggleAmplitudePercent}%";
-        ScheduleDebouncedSave();
+
+        int tier2 = int.TryParse(Tier2CupsBox.Text.Trim(), out int t2)
+            ? Math.Clamp(t2, 1, 999)
+            : _settings.DrinkTier2MinCups;
+        int tier3 = int.TryParse(Tier3CupsBox.Text.Trim(), out int t3)
+            ? Math.Clamp(t3, 1, 999)
+            : _settings.DrinkTier3MinCups;
+
+        if (tier3 < tier2)
+            tier3 = tier2;
+
+        _settings.DrinkTier2MinCups = tier2;
+        _settings.DrinkTier3MinCups = tier3;
+        _settings.Save();
+        SyncControlsFromSettings();
+        _onSettingsChanged();
     }
 
-    private void OnWriggleFreqChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnDrinkTierBoxLostFocus(object sender, RoutedEventArgs e)
     {
-        if (_initializing) return;
-        _settings.WriggleFrequencyHz = Math.Round(WriggleFreqSlider.Value, 1);
-        WriggleFreqValueText.Text = $"{_settings.WriggleFrequencyHz:0.0} 次/秒";
-        ScheduleDebouncedSave();
+        CommitDrinkTierInputs();
+    }
+
+    private void OnDrinkTierBoxKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            CommitDrinkTierInputs();
+            if (sender is TextBox tb) tb.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            Tier2CupsBox.Text = _settings.DrinkTier2MinCups.ToString();
+            Tier3CupsBox.Text = _settings.DrinkTier3MinCups.ToString();
+            e.Handled = true;
+        }
     }
 
     private void OnCrawlModeChanged(object sender, RoutedEventArgs e)
@@ -388,7 +535,9 @@ public partial class SettingsWindow : Window
 
         _settings.RandomCrawlSpeedEnabled = RandomSpeedCheck.IsChecked == true;
         SpeedSlider.IsEnabled = !_settings.RandomCrawlSpeedEnabled;
-        SpeedValueText.Text = _settings.RandomCrawlSpeedEnabled ? "随机" : $"{(int)_settings.CrawlSpeedPxPerSec} px/s";
+        SpeedStepper.DisplayOverride = _settings.RandomCrawlSpeedEnabled ? "随机" : null;
+        SpeedStepper.SetValueSilently(_settings.CrawlSpeedPxPerSec);
+
         _settings.CornerTuckEnabled = CornerTuckCheck.IsChecked == true;
         _settings.MultiMonitorCrawlEnabled = MultiMonitorCheck.IsChecked == true;
         _settings.MusicDanceEnabled = MusicDanceCheck.IsChecked == true;
@@ -397,6 +546,7 @@ public partial class SettingsWindow : Window
         _settings.AlwaysHappyDrink = AlwaysHappyDrinkCheck.IsChecked == true;
         _settings.ClickThrough = ClickThroughCheck.IsChecked == true;
         _settings.RandomTurnaround = RandomTurnCheck.IsChecked == true;
+        RandomTurnPanel.Visibility = _settings.RandomTurnaround ? Visibility.Visible : Visibility.Collapsed;
         _settings.ShakeDropEnabled = ShakeDropCheck.IsChecked == true;
         _settings.HideOnFullscreen = HideFullscreenCheck.IsChecked == true;
         _settings.LiveCaptureEnabled = LiveCaptureCheck.IsChecked == true;
@@ -419,6 +569,7 @@ public partial class SettingsWindow : Window
         _settings.PetHeightPx = 72.0;
         _settings.CrawlBottomCropPercent = 0.0;
         _settings.PetBrightnessPercent = 100.0;
+        _settings.PetOpacityPercent = 100.0;
         _settings.CrawlSpeedPxPerSec = 135.0;
         _settings.RandomCrawlSpeedEnabled = false;
         _settings.WriggleCrawlEnabled = false;
@@ -429,6 +580,8 @@ public partial class SettingsWindow : Window
         _settings.BoundaryMode = CrawlBoundaryMode.AllWindowsOuterEmpty;
         _settings.ThirstyMinMinutes = 3.0;
         _settings.ThirstyMaxMinutes = 6.0;
+        _settings.DrinkTier2MinCups = 4;
+        _settings.DrinkTier3MinCups = 7;
         _settings.MusicDanceEnabled = true;
         _settings.BpmSyncEnabled = true;
         _settings.AudioWhitelistEnabled = false;
@@ -437,14 +590,11 @@ public partial class SettingsWindow : Window
         _settings.AlwaysHappyDrink = false;
         _settings.ClickThrough = false;
         _settings.RandomTurnaround = true;
+        _settings.RandomTurnaroundChancePercent = 35.0;
         _settings.ShakeDropEnabled = true;
         _settings.HideOnFullscreen = true;
         _settings.LiveCaptureEnabled = false;
         _settings.Save();
-
-        AppearanceSection.IsExpanded = _appearanceExpanded;
-        InteractionSection.IsExpanded = _interactionExpanded;
-        SystemSection.IsExpanded = _systemExpanded;
 
         SyncControlsFromSettings();
         if (_settings.AudioWhitelistEnabled)

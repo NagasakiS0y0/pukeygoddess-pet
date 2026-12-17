@@ -31,7 +31,7 @@
 - **开启 / 关闭仪式、直播模式与黑粉主题设置**
   - 启动播放专属登场动画，退出时播完告别动画后优雅关闭（再次点击退出可立即结束）；
   - 内置**直播模式**：按需弹出独立透明镜像窗 `pukeygoddess-pet Live`，支持 OBS / 直播姬 WGC 窗口采集保留原生透明通道（关闭即销毁，普通模式零开销）；
-  - 黑底樱粉统一视觉风格（三大设置分类支持点击折叠），支持角色高度（`28~260px`）、底部裁切（`0%~60%`）、桌宠亮度（`30%~140%`）、爬行速度（`20~600px/s`）、喝酒时总是开心、完全鼠标穿透、全屏游戏/视频自动隐藏、开机自启与软件内一键检查 GitHub Releases 更新。
+  - 黑底樱粉三页签设置界面（保留细粉滑条并支持步进/手输精确数值），支持角色高度（`28~260px`）、底部裁切（`0%~60%`）、桌宠亮度（`30%~140%`）、桌宠透明度（`15%~100%`）、爬行速度（`20~600px/s`）、随机调头概率（`0%~100%`）、自定义喝酒转阶段杯数、喝酒时总是开心、完全鼠标穿透、全屏游戏/视频自动隐藏、开机自启与软件内一键检查 GitHub Releases 更新。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ### 方式一：直接下载（推荐）
 前往本仓库的 **[Releases](../../releases)** 页面下载最新版本（完整版本变更请查看 [CHANGELOG.md](./CHANGELOG.md)）：
-- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 74 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
+- **`pukeygoddess-pet-win-x64-standalone.exe`**（独立免环境单文件版，约 64 MB，推荐）：下载后直接双击即可运行，无需解压也无需安装 .NET 运行时。
 - **`pukeygoddess-pet-win-x64.exe`**（轻量单文件版，约 2.8 MB）：需要本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 方式二：从源码编译运行
@@ -53,7 +53,7 @@ dotnet run --project src/FxePet/FxePet.csproj
 # 打包轻量单文件 exe（依赖本机 .NET 10 Desktop Runtime）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -p:DebugType=None -o dist
 
-# 打包独立免环境压缩单文件 exe（约 74 MB，无需目标机器安装 .NET）
+# 打包独立免环境压缩单文件 exe（约 64 MB，无需目标机器安装 .NET）
 dotnet publish src/FxePet/FxePet.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o dist-standalone
 ```
 
@@ -96,9 +96,9 @@ src/FxePet/
     ├── PetCanvas.cs         # WPF 共享精灵渲染器与手绘风眩晕星星绘制
     ├── PetWindow.xaml(.cs)  # 透明置顶无焦点窗口与原生 VSync 高刷渲染
     ├── LiveCaptureWindow.cs # 独立透明直播采集镜像窗（WGC 兼容，按需创建）
-    ├── DarkPinkMenuRenderer.cs # 黑底樱粉右键/托盘菜单渲染器
-    ├── TrayManager.cs       # 系统托盘图标与右键菜单管理
-    └── SettingsWindow.xaml(.cs) # 黑底樱粉深色主题设置面板
+    ├── TrayManager.cs       # 纯 Win32 系统托盘图标与黑底樱粉 WPF 右键菜单
+    ├── Controls/NumericStepper.xaml(.cs) # 暗粉主题步进微调与手动输入控件
+    └── SettingsWindow.xaml(.cs) # 黑底樱粉三页签深色主题设置面板
 ```
 
 ---
