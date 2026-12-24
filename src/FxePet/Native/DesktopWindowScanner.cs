@@ -1,7 +1,16 @@
 using FxePet.Geometry;
-using System.Windows.Forms;
+using System.Runtime.InteropServices;
 
 namespace FxePet.Native;
+
+public sealed class MonitorInfo
+{
+    public IntPtr Handle { get; init; }
+    public string DeviceName { get; init; } = string.Empty;
+    public PixelRect Bounds { get; init; }
+    public PixelRect WorkingArea { get; init; }
+    public bool IsPrimary { get; init; }
+}
 
 public sealed class DesktopWindowScanner
 {
@@ -23,30 +32,86 @@ public sealed class DesktopWindowScanner
         "TopLevelWindowForOverflowXamlIsland",
         "Shell_InputSwitchTopLevelWindow",
         "LivePreview",
-        "CEF-OSC-WIDGET"
+        "CEF-OSC-WIDGET",
+        "Shell_LightDismissOverlay",
+        "XamlExplorerHostIslandWindow",
+        "Windows.UI.Input.InputSite.WindowClass",
+        "EdgeUiInputWndClass",
+        "NativeHWNDHost",
+        "Shell_Dim",
+        "SysShadow",
+        "tooltips_class32",
+        "IME",
+        "MSCTFIME UI",
+        "#32768"
     };
 
     private readonly uint _currentPid = (uint)Environment.ProcessId;
     private IntPtr _lastExternalForegroundHwnd = IntPtr.Zero;
 
-    public Screen GetMonitorForPoint(int x, int y)
+    private static MonitorInfo? QueryMonitorInfo(IntPtr hMonitor)
     {
-        return Screen.FromPoint(new System.Drawing.Point(x, y));
+        if (hMonitor == IntPtr.Zero) return null;
+        var mi = new Win32Api.MONITORINFOEX { cbSize = Marshal.SizeOf<Win32Api.MONITORINFOEX>() };
+        if (!Win32Api.GetMonitorInfo(hMonitor, ref mi))
+            return null;
+
+        return new MonitorInfo
+        {
+            Handle = hMonitor,
+            DeviceName = mi.szDevice ?? string.Empty,
+            Bounds = new PixelRect(mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom),
+            WorkingArea = new PixelRect(mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom),
+            IsPrimary = (mi.dwFlags & Win32Api.MONITORINFOF_PRIMARY) != 0
+        };
     }
 
-    public Screen GetPrimaryMonitor()
+    private static MonitorInfo CreateFallbackMonitor() => new()
     {
-        return Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        Handle = IntPtr.Zero,
+        DeviceName = "PRIMARY",
+        Bounds = new PixelRect(0, 0, 1920, 1080),
+        WorkingArea = new PixelRect(0, 0, 1920, 1040),
+        IsPrimary = true
+    };
+
+    public MonitorInfo GetMonitorForPoint(int x, int y)
+    {
+        IntPtr hmon = Win32Api.MonitorFromPoint(new Win32Api.POINT { X = x, Y = y }, Win32Api.MONITOR_DEFAULTTONEAREST);
+        return QueryMonitorInfo(hmon) ?? GetPrimaryMonitor();
     }
 
-    public Screen[] GetAllMonitors()
+    public MonitorInfo GetPrimaryMonitor()
     {
-        var all = Screen.AllScreens;
-        return all.Length > 0 ? all : new[] { GetPrimaryMonitor() };
+        IntPtr hmon = Win32Api.MonitorFromPoint(new Win32Api.POINT { X = 0, Y = 0 }, Win32Api.MONITOR_DEFAULTTOPRIMARY);
+        var info = QueryMonitorInfo(hmon);
+        if (info != null) return info;
+
+        var all = GetAllMonitors();
+        foreach (var m in all)
+        {
+            if (m.IsPrimary) return m;
+        }
+        return all.Length > 0 ? all[0] : CreateFallbackMonitor();
     }
 
-    public double GetDpiScaleForMonitor(Screen monitor)
+    public MonitorInfo[] GetAllMonitors()
     {
+        var list = new List<MonitorInfo>(4);
+        Win32Api.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref Win32Api.RECT _, IntPtr _) =>
+        {
+            var info = QueryMonitorInfo(hMon);
+            if (info != null) list.Add(info);
+            return true;
+        }, IntPtr.Zero);
+
+        return list.Count > 0 ? list.ToArray() : new[] { CreateFallbackMonitor() };
+    }
+
+    public double GetDpiScaleForMonitor(MonitorInfo monitor)
+    {
+        if (monitor.Handle != IntPtr.Zero)
+            return Win32Api.GetDpiScaleForMonitorHandle(monitor.Handle);
         int cx = monitor.Bounds.Left + monitor.Bounds.Width / 2;
         int cy = monitor.Bounds.Top + monitor.Bounds.Height / 2;
         return Win32Api.GetDpiScaleForPoint(cx, cy);
@@ -54,13 +119,9 @@ public sealed class DesktopWindowScanner
 
     public double GetPrimaryDpiScale() => GetDpiScaleForMonitor(GetPrimaryMonitor());
 
-    public static PixelRect ToPixelRect(System.Drawing.Rectangle r)
-        => new(r.Left, r.Top, r.Right, r.Bottom);
-
-    public List<TrackedWindow> ScanVisibleWindowsOnMonitor(Screen monitor, bool foregroundOnly = false)
+    public List<TrackedWindow> ScanVisibleWindowsOnMonitor(MonitorInfo monitor, bool foregroundOnly = false)
     {
-        var workArea = ToPixelRect(monitor.WorkingArea);
-        return ScanVisibleWindowsInAreas(new[] { workArea }, foregroundOnly);
+        return ScanVisibleWindowsInAreas(new[] { monitor.WorkingArea }, foregroundOnly);
     }
 
     public List<TrackedWindow> ScanVisibleWindowsInAreas(IReadOnlyList<PixelRect> workAreas, bool foregroundOnly = false)
@@ -148,18 +209,74 @@ public sealed class DesktopWindowScanner
 
         long exStyle = Win32Api.GetWindowLongPtr(hWnd, Win32Api.GWL_EXSTYLE).ToInt64();
 
-        if ((exStyle & Win32Api.WS_EX_LAYERED) != 0 && (exStyle & Win32Api.WS_EX_TRANSPARENT) != 0)
+        // 1. Filter transparent/invisible layered overlays (e.g. click-through or alpha == 0 ghost windows)
+        if ((exStyle & Win32Api.WS_EX_LAYERED) != 0)
+        {
+            if ((exStyle & Win32Api.WS_EX_TRANSPARENT) != 0)
+                return false;
+
+            if (Win32Api.GetLayeredWindowAttributes(hWnd, out _, out byte alpha, out uint lwaFlags) &&
+                (lwaFlags & Win32Api.LWA_ALPHA) != 0 &&
+                alpha <= 10)
+            {
+                return false;
+            }
+        }
+
+        bool hasAppWindow = (exStyle & Win32Api.WS_EX_APPWINDOW) != 0;
+        if ((exStyle & Win32Api.WS_EX_TOOLWINDOW) != 0 && !hasAppWindow)
             return false;
 
-        if ((exStyle & Win32Api.WS_EX_TOOLWINDOW) != 0 && (exStyle & Win32Api.WS_EX_APPWINDOW) == 0)
+        int titleLen = Win32Api.GetWindowTextLength(hWnd);
+        bool hasCaption = (style & Win32Api.WS_CAPTION) == Win32Api.WS_CAPTION;
+        bool hasThickFrame = (style & Win32Api.WS_THICKFRAME) != 0;
+        bool isPopup = (style & Win32Api.WS_POPUP) != 0;
+
+        // 2. Filter WS_EX_NOACTIVATE overlays (e.g. NVIDIA GeForce Overlay / Windows Input Experience)
+        if ((exStyle & Win32Api.WS_EX_NOACTIVATE) != 0 && (titleLen == 0 || (!hasCaption && !hasThickFrame)))
             return false;
 
-        if ((exStyle & Win32Api.WS_EX_NOACTIVATE) != 0 && Win32Api.GetWindowTextLength(hWnd) == 0)
+        // 3. Filter frameless untitled WS_POPUP helper/host windows
+        if (isPopup && titleLen == 0 && !hasCaption && !hasThickFrame && !hasAppWindow)
+            return false;
+
+        // 4. Filter owned auxiliary popups/shadow layers unless they are proper titled framed dialogs or app windows
+        IntPtr owner = Win32Api.GetWindow(hWnd, Win32Api.GW_OWNER);
+        if (owner != IntPtr.Zero && !hasAppWindow)
+        {
+            if (titleLen == 0 || (exStyle & Win32Api.WS_EX_LAYERED) != 0 || (!hasCaption && !hasThickFrame))
+                return false;
+        }
+
+        // 5. Filter untitled frameless DirectComposition host windows
+        if ((exStyle & Win32Api.WS_EX_NOREDIRECTIONBITMAP) != 0 && titleLen == 0 && !hasCaption && !hasThickFrame)
+            return false;
+
+        // 6. Filter windows clipped to an empty or tiny HRGN
+        int rgnType = Win32Api.GetWindowRgnBox(hWnd, out var rgnRect);
+        if (rgnType == Win32Api.NULLREGION)
+            return false;
+        if (rgnType != Win32Api.RGN_ERROR && (rgnRect.Width < 80 || rgnRect.Height < 50))
             return false;
 
         string cls = Win32Api.GetClassNameString(hWnd);
         if (ExcludedClasses.Contains(cls))
             return false;
+
+        // 7. Filter empty/cloaked UWP ApplicationFrameWindow shells
+        if (string.Equals(cls, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase))
+        {
+            IntPtr coreChild = Win32Api.FindWindowEx(hWnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+            if (coreChild != IntPtr.Zero)
+            {
+                if (!Win32Api.IsWindowVisible(coreChild) || Win32Api.IsWindowCloaked(coreChild))
+                    return false;
+            }
+            else if (titleLen == 0)
+            {
+                return false;
+            }
+        }
 
         if (!Win32Api.TryGetWindowBounds(hWnd, out var raw))
             return false;
@@ -189,7 +306,7 @@ public sealed class DesktopWindowScanner
     /// Detects exclusive fullscreen games or borderless fullscreen video playback (e.g. YouTube/Bilibili fullscreen),
     /// while deliberately NOT triggering on ordinary maximized desktop windows.
     /// </summary>
-    public bool IsFullscreenAppActiveOnMonitor(Screen monitor)
+    public bool IsFullscreenAppActiveOnMonitor(MonitorInfo monitor)
     {
         if (Win32Api.SHQueryUserNotificationState(out var state) == 0)
         {
@@ -222,7 +339,7 @@ public sealed class DesktopWindowScanner
         if (!Win32Api.TryGetWindowBounds(fg, out var fgRect))
             return false;
 
-        var bounds = ToPixelRect(monitor.Bounds);
+        var bounds = monitor.Bounds;
         bool coversFullMonitor =
             fgRect.Left <= bounds.Left + 2 &&
             fgRect.Top <= bounds.Top + 2 &&

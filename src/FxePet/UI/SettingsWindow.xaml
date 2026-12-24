@@ -1,9 +1,10 @@
 <Window x:Class="FxePet.UI.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:FxePet.UI.Controls"
         Title="pukeygoddess-pet - 设置"
-        Width="416"
-        MaxHeight="820"
+        Width="444"
+        MaxHeight="740"
         SizeToContent="Height"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
@@ -58,11 +59,11 @@
             </Setter>
         </Style>
 
-        <!-- Slim Modern Pink Slider (click-to-jump + smooth circular thumb) -->
+        <!-- Slim Modern Pink Slider -->
         <Style TargetType="Slider">
             <Setter Property="IsMoveToPointEnabled" Value="True" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="20" />
+            <Setter Property="Height" Value="18" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
@@ -122,10 +123,10 @@
 
         <!-- Ultra-Thin Overlay-Style Dark ScrollBar -->
         <Style TargetType="ScrollBar">
-            <Setter Property="Width" Value="7" />
-            <Setter Property="MinWidth" Value="7" />
+            <Setter Property="Width" Value="6" />
+            <Setter Property="MinWidth" Value="6" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Margin" Value="0,4,3,4" />
+            <Setter Property="Margin" Value="2,2,0,2" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
@@ -135,7 +136,7 @@
                                     <Thumb>
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border x:Name="Bar" CornerRadius="3.5" Background="#46465A" MinHeight="28" />
+                                                <Border x:Name="Bar" CornerRadius="3" Background="#46465A" MinHeight="28" />
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter TargetName="Bar" Property="Background" Value="#D96B8C" />
@@ -160,83 +161,118 @@
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style TargetType="Expander" x:Key="SectionExpanderStyle">
-            <Setter Property="IsExpanded" Value="True" />
-            <Setter Property="Margin" Value="0,0,0,10" />
+
+        <Style TargetType="TextBox" x:Key="CompactNumberBoxStyle">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Background" Value="#1A1A22" />
+            <Setter Property="Foreground" Value="#F7A8BE" />
+            <Setter Property="BorderBrush" Value="#363646" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CaretBrush" Value="#F7A8BE" />
+            <Setter Property="SelectionBrush" Value="#D96B8C" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="Expander">
-                        <Border Background="#23232C"
-                                BorderBrush="#30303E"
-                                BorderThickness="1"
-                                CornerRadius="9"
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5"
                                 SnapsToDevicePixels="True">
-                            <StackPanel>
-                                <ToggleButton x:Name="HeaderToggle"
-                                              IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
-                                              Cursor="Hand"
-                                              Focusable="False">
-                                    <ToggleButton.Template>
-                                        <ControlTemplate TargetType="ToggleButton">
-                                            <Border x:Name="HeaderBg"
-                                                    Background="Transparent"
-                                                    CornerRadius="8"
-                                                    Padding="14,10,14,10">
-                                                <Grid>
-                                                    <ContentPresenter HorizontalAlignment="Left"
-                                                                      VerticalAlignment="Center" />
-                                                    <Path x:Name="Chevron"
-                                                          Data="M 3,1 L 7,5 L 3,9"
-                                                          Stroke="#9B9BAE"
-                                                          StrokeThickness="1.7"
-                                                          StrokeStartLineCap="Round"
-                                                          StrokeEndLineCap="Round"
-                                                          StrokeLineJoin="Round"
-                                                          Width="10" Height="10"
-                                                          HorizontalAlignment="Right"
-                                                          VerticalAlignment="Center" />
-                                                </Grid>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsChecked" Value="True">
-                                                    <Setter TargetName="HeaderBg" Property="CornerRadius" Value="8,8,0,0" />
-                                                    <Setter TargetName="Chevron" Property="Data" Value="M 1,3 L 5,7 L 9,3" />
-                                                    <Setter TargetName="Chevron" Property="Stroke" Value="#F7A8BE" />
-                                                </Trigger>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="HeaderBg" Property="Background" Value="#2A2A36" />
-                                                    <Setter TargetName="Chevron" Property="Stroke" Value="#F7A8BE" />
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </ToggleButton.Template>
-                                    <TextBlock Text="{TemplateBinding Header}"
-                                               Foreground="#F7A8BE"
-                                               FontSize="13"
-                                               FontWeight="SemiBold" />
-                                </ToggleButton>
-
-                                <Border x:Name="ContentDivider"
-                                        Height="1"
-                                        Background="#2D2D3B"
-                                        Margin="12,0"
-                                        Visibility="Collapsed" />
-
-                                <ContentPresenter x:Name="ExpandSite"
-                                                  Margin="14,10,14,12"
-                                                  Visibility="Collapsed" />
-                            </StackPanel>
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="2,0" />
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsExpanded" Value="True">
-                                <Setter TargetName="ContentDivider" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible" />
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#D96B8C" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#5E4554" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Segmented Dark-Pink TabControl & TabItem -->
+        <Style TargetType="TabControl" x:Key="DarkPinkTabControlStyle">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top"
+                                    Background="#22222C"
+                                    BorderBrush="#30303E"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="3"
+                                    Margin="0,0,0,10">
+                                <UniformGrid IsItemsHost="True" Rows="1" />
+                            </Border>
+
+                            <Border Background="#23232C"
+                                    BorderBrush="#30303E"
+                                    BorderThickness="1"
+                                    CornerRadius="9"
+                                    Padding="14,12,12,12">
+                                <ScrollViewer MaxHeight="535" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
+                                    <ContentPresenter x:Name="PART_SelectedContentHost"
+                                                      ContentSource="SelectedContent" />
+                                </ScrollViewer>
+                            </Border>
+                        </DockPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TabItem" x:Key="DarkPinkTabItemStyle">
+            <Setter Property="Foreground" Value="#B8B8C8" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,6"
+                                Margin="1,0">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#D96B8C" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#F08AA9" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#2D2D3A" />
+                                <Setter Property="Foreground" Value="#F7A8BE" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="RadioButton" x:Key="SegmentOptionStyle">
             <Setter Property="Foreground" Value="#CFCFD8" />
             <Setter Property="Background" Value="#1B1B23" />
@@ -274,6 +310,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
         <Style TargetType="ToolTip">
             <Setter Property="Background" Value="#1D1D26" />
             <Setter Property="Foreground" Value="#EAEAF0" />
@@ -283,6 +320,7 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="MaxWidth" Value="310" />
         </Style>
+
         <Style TargetType="Button">
             <Setter Property="Background" Value="#2E2E3A" />
             <Setter Property="Foreground" Value="#F2F2F5" />
@@ -316,46 +354,72 @@
         </Style>
     </Window.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Border Padding="16,14,16,16">
-            <StackPanel>
-                <TextBlock Text="pukeygoddess-pet 设置" FontSize="17" FontWeight="SemiBold" Foreground="#F7A8BE" Margin="2,0,0,10" />
+    <Border Padding="16,14,16,16">
+        <DockPanel>
+            <!-- Pinned Header -->
+            <TextBlock DockPanel.Dock="Top"
+                       Text="pukeygoddess-pet 设置"
+                       FontSize="17"
+                       FontWeight="SemiBold"
+                       Foreground="#F7A8BE"
+                       Margin="2,0,0,10" />
 
-                <!-- Section 1: Appearance & Crawling -->
-                <Expander x:Name="AppearanceSection" Header="外观与爬行" Style="{StaticResource SectionExpanderStyle}">
+            <!-- Pinned Footer -->
+            <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="0,12,0,0">
+                <Button Content="恢复默认" DockPanel.Dock="Left" Click="OnResetClick" />
+                <Button Content="完成" DockPanel.Dock="Right" Background="#D96B8C" BorderBrush="#F08AA9" Click="OnCloseClick" />
+            </DockPanel>
+
+            <!-- Multi-Tab Content -->
+            <TabControl x:Name="MainTabs" Style="{StaticResource DarkPinkTabControlStyle}">
+                <!-- Tab 1: Appearance & Crawling -->
+                <TabItem Header="外观与爬行" Style="{StaticResource DarkPinkTabItemStyle}">
                     <StackPanel>
-                        <!-- Height Slider -->
-                        <Grid Margin="0,0,0,2">
+                        <!-- Height -->
+                        <Grid Margin="0,0,0,3">
                             <TextBlock Text="角色高度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                            <TextBlock x:Name="HeightValueText" Text="72 px" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                            <controls:NumericStepper x:Name="HeightStepper" Minimum="28" Maximum="260" Step="10" Suffix="px"
+                                                     HorizontalAlignment="Right" ValueChanged="OnHeightStepperChanged" />
                         </Grid>
                         <Slider x:Name="HeightSlider" Minimum="28" Maximum="260"
-                                ValueChanged="OnHeightChanged" Margin="0,0,0,7" />
+                                ValueChanged="OnHeightSliderChanged" Margin="0,0,0,8" />
 
-                        <!-- Crawl Bottom Crop Slider -->
-                        <Grid Margin="0,0,0,2">
+                        <!-- Crawl Bottom Crop -->
+                        <Grid Margin="0,0,0,3">
                             <TextBlock Text="底部裁切" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                            <TextBlock x:Name="CropValueText" Text="0%" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                            <controls:NumericStepper x:Name="CropStepper" Minimum="0" Maximum="60" Step="5" Suffix="%"
+                                                     HorizontalAlignment="Right" ValueChanged="OnCropStepperChanged" />
                         </Grid>
                         <Slider x:Name="CropSlider" Minimum="0" Maximum="60"
-                                ValueChanged="OnCropChanged" Margin="0,0,0,7" />
+                                ValueChanged="OnCropSliderChanged" Margin="0,0,0,8" />
 
-                        <!-- Pet Brightness Slider -->
-                        <Grid Margin="0,0,0,2">
+                        <!-- Brightness -->
+                        <Grid Margin="0,0,0,3">
                             <TextBlock Text="桌宠亮度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                            <TextBlock x:Name="BrightnessValueText" Text="100%" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                            <controls:NumericStepper x:Name="BrightnessStepper" Minimum="30" Maximum="140" Step="10" Suffix="%"
+                                                     HorizontalAlignment="Right" ValueChanged="OnBrightnessStepperChanged" />
                         </Grid>
                         <Slider x:Name="BrightnessSlider" Minimum="30" Maximum="140"
-                                ValueChanged="OnBrightnessChanged" Margin="0,0,0,7" />
+                                ValueChanged="OnBrightnessSliderChanged" Margin="0,0,0,8" />
 
-                        <!-- Speed Slider + Random Speed Toggle -->
-                        <Grid Margin="0,0,0,2">
+                        <!-- Opacity -->
+                        <Grid Margin="0,0,0,3">
+                            <TextBlock Text="桌宠透明度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
+                            <controls:NumericStepper x:Name="OpacityStepper" Minimum="15" Maximum="100" Step="10" Suffix="%"
+                                                     HorizontalAlignment="Right" ValueChanged="OnOpacityStepperChanged" />
+                        </Grid>
+                        <Slider x:Name="OpacitySlider" Minimum="15" Maximum="100"
+                                ValueChanged="OnOpacitySliderChanged" Margin="0,0,0,8" />
+
+                        <!-- Speed + Random Speed Toggle -->
+                        <Grid Margin="0,0,0,3">
                             <TextBlock Text="爬行速度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                            <TextBlock x:Name="SpeedValueText" Text="135 px/s" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                            <controls:NumericStepper x:Name="SpeedStepper" Minimum="20" Maximum="600" Step="20" Suffix="px/s"
+                                                     HorizontalAlignment="Right" ValueChanged="OnSpeedStepperChanged" />
                         </Grid>
                         <Slider x:Name="SpeedSlider" Minimum="20" Maximum="600"
-                                ValueChanged="OnSpeedChanged" Margin="0,0,0,3" />
-                        <CheckBox x:Name="RandomSpeedCheck" Content="随机爬行速度" Margin="0,0,0,8" Click="OnOptionToggled" />
+                                ValueChanged="OnSpeedSliderChanged" Margin="0,0,0,3" />
+                        <CheckBox x:Name="RandomSpeedCheck" Content="随机爬行速度" Margin="0,0,0,9" Click="OnOptionToggled" />
 
                         <!-- Crawl Motion Style -->
                         <Grid Margin="0,0,0,8">
@@ -373,21 +437,23 @@
                                          Click="OnCrawlModeChanged" />
                         </Grid>
 
-                        <!-- Wriggle Amplitude & Frequency Sliders -->
+                        <!-- Wriggle Amplitude & Frequency -->
                         <StackPanel x:Name="WriggleAmpPanel" Margin="0,0,0,8">
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,3">
                                 <TextBlock Text="蠕动幅度" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                                <TextBlock x:Name="WriggleAmpValueText" Text="50%" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                                <controls:NumericStepper x:Name="WriggleAmpStepper" Minimum="10" Maximum="100" Step="10" Suffix="%"
+                                                         HorizontalAlignment="Right" ValueChanged="OnWriggleAmpStepperChanged" />
                             </Grid>
                             <Slider x:Name="WriggleAmpSlider" Minimum="10" Maximum="100"
-                                    ValueChanged="OnWriggleAmpChanged" Margin="0,0,0,7" />
+                                    ValueChanged="OnWriggleAmpSliderChanged" Margin="0,0,0,8" />
 
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,3">
                                 <TextBlock Text="蠕动频率" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                                <TextBlock x:Name="WriggleFreqValueText" Text="2.0 次/秒" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
+                                <controls:NumericStepper x:Name="WriggleFreqStepper" Minimum="0.5" Maximum="5.0" Step="0.5" Decimals="1" Suffix="次/秒"
+                                                         HorizontalAlignment="Right" ValueChanged="OnWriggleFreqStepperChanged" />
                             </Grid>
                             <Slider x:Name="WriggleFreqSlider" Minimum="0.5" Maximum="5.0"
-                                    ValueChanged="OnWriggleFreqChanged" />
+                                    ValueChanged="OnWriggleFreqSliderChanged" />
                         </StackPanel>
 
                         <!-- Crawl Boundary Mode -->
@@ -406,15 +472,15 @@
                                          Click="OnCrawlModeChanged" />
                         </Grid>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
                             <CheckBox x:Name="CornerTuckCheck" Content="转角优化" Margin="0,0,18,0" Click="OnOptionToggled" />
                             <CheckBox x:Name="MultiMonitorCheck" Content="跨多屏无缝漫游" Margin="0" Click="OnOptionToggled" />
                         </StackPanel>
                     </StackPanel>
-                </Expander>
+                </TabItem>
 
-                <!-- Section 2: Interactions & Music -->
-                <Expander x:Name="InteractionSection" Header="互动与音乐事件" Style="{StaticResource SectionExpanderStyle}">
+                <!-- Tab 2: Interactions & Music -->
+                <TabItem Header="互动与音乐" Style="{StaticResource DarkPinkTabItemStyle}">
                     <StackPanel>
                         <!-- Drink Counter -->
                         <Border Background="#1B1B23" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
@@ -424,6 +490,19 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Custom Drink Stage Thresholds -->
+                        <DockPanel LastChildFill="False" Margin="0,0,0,7">
+                            <TextBlock Text="转阶段杯数" Style="{StaticResource LabelStyle}" DockPanel.Dock="Left" />
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                <TextBlock Text="2 阶段" Style="{StaticResource LabelStyle}" FontSize="12" Foreground="#B8B8C6" Margin="0,0,5,0" />
+                                <TextBox x:Name="Tier2CupsBox" Style="{StaticResource CompactNumberBoxStyle}"
+                                         LostKeyboardFocus="OnDrinkTierBoxLostFocus" PreviewKeyDown="OnDrinkTierBoxKeyDown" />
+                                <TextBlock Text="3 阶段" Style="{StaticResource LabelStyle}" FontSize="12" Foreground="#B8B8C6" Margin="10,0,5,0" />
+                                <TextBox x:Name="Tier3CupsBox" Style="{StaticResource CompactNumberBoxStyle}"
+                                         LostKeyboardFocus="OnDrinkTierBoxLostFocus" PreviewKeyDown="OnDrinkTierBoxKeyDown" />
+                            </StackPanel>
+                        </DockPanel>
+
                         <!-- Live BPM Readout -->
                         <Border Background="#1B1B23" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
                             <DockPanel LastChildFill="False">
@@ -432,19 +511,11 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- Thirsty Interval Slider -->
-                        <Grid Margin="0,0,0,2">
-                            <TextBlock Text="想喝酒触发间隔" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
-                            <TextBlock x:Name="ThirstyIntervalText" Text="3 ~ 5.4 分钟" Style="{StaticResource LabelStyle}" HorizontalAlignment="Right" Foreground="#F7A8BE" />
-                        </Grid>
-                        <Slider x:Name="ThirstySlider" Minimum="1" Maximum="15"
-                                ValueChanged="OnThirstyIntervalChanged" Margin="0,0,0,6" />
-
                         <CheckBox x:Name="MusicDanceCheck" Content="音乐律动" Click="OnOptionToggled" />
                         <CheckBox x:Name="BpmSyncCheck" Content="音乐律动同步 BPM 踩点（实验性）" Click="OnOptionToggled" />
 
                         <!-- Audio Source Filter Mode -->
-                        <Grid Margin="0,4,0,6">
+                        <Grid Margin="0,5,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -483,15 +554,38 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Height="1" Background="#2E2E3C" Margin="0,6,0,8" />
+
+                        <!-- Thirsty Interval -->
+                        <Grid Margin="0,0,0,3">
+                            <TextBlock Text="想喝酒触发间隔" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
+                            <controls:NumericStepper x:Name="ThirstyStepper" Minimum="1" Maximum="15" Step="1" Suffix="分钟"
+                                                     HorizontalAlignment="Right" ValueChanged="OnThirstyStepperChanged" />
+                        </Grid>
+                        <Slider x:Name="ThirstySlider" Minimum="1" Maximum="15"
+                                ValueChanged="OnThirstySliderChanged" Margin="0,0,0,6" />
+
                         <CheckBox x:Name="ThirstyEventCheck" Content="定时触发“想喝酒了”状态" Click="OnOptionToggled" />
                         <CheckBox x:Name="AlwaysHappyDrinkCheck" Content="喝酒时总是开心" Click="OnOptionToggled" />
                         <CheckBox x:Name="RandomTurnCheck" Content="巡逻时偶尔随机调头反向爬行" Click="OnOptionToggled" />
+
+                        <!-- Random Turnaround Probability -->
+                        <StackPanel x:Name="RandomTurnPanel" Margin="0,4,0,6">
+                            <Grid Margin="0,0,0,3">
+                                <TextBlock Text="随机调头概率" Style="{StaticResource LabelStyle}" HorizontalAlignment="Left" />
+                                <controls:NumericStepper x:Name="RandomTurnStepper" Minimum="0" Maximum="100" Step="10" Suffix="%"
+                                                         HorizontalAlignment="Right" ValueChanged="OnRandomTurnStepperChanged" />
+                            </Grid>
+                            <Slider x:Name="RandomTurnSlider" Minimum="0" Maximum="100"
+                                    ValueChanged="OnRandomTurnSliderChanged" />
+                        </StackPanel>
+
                         <CheckBox x:Name="ShakeDropCheck" Content="猛晃窗口把她晃晕掉下来" Click="OnOptionToggled" />
                     </StackPanel>
-                </Expander>
+                </TabItem>
 
-                <!-- Section 3: System & Anti-Distraction -->
-                <Expander x:Name="SystemSection" Header="系统与防打扰" Style="{StaticResource SectionExpanderStyle}" Margin="0,0,0,12">
+                <!-- Tab 3: System & Updates -->
+                <TabItem Header="系统与更新" Style="{StaticResource DarkPinkTabItemStyle}">
                     <StackPanel>
                         <CheckBox x:Name="ClickThroughCheck" Content="完全鼠标穿透模式" Click="OnOptionToggled" />
                         <CheckBox x:Name="HideFullscreenCheck" Content="全屏游戏 / 全屏视频时自动隐藏" Click="OnOptionToggled" />
@@ -521,10 +615,10 @@
                         <CheckBox x:Name="StartupCheck" Content="随 Windows 开机自动启动" Click="OnOptionToggled" />
 
                         <!-- Version & In-App GitHub Updater -->
-                        <Border Background="#1B1B23" CornerRadius="6" Padding="10,7" Margin="0,8,0,0">
+                        <Border Background="#1B1B23" CornerRadius="6" Padding="10,8" Margin="0,12,0,0">
                             <StackPanel>
                                 <DockPanel LastChildFill="False">
-                                    <TextBlock x:Name="VersionText" Text="当前版本：v1.4.0" Style="{StaticResource LabelStyle}" DockPanel.Dock="Left" />
+                                    <TextBlock x:Name="VersionText" Text="当前版本：v1.6.1" Style="{StaticResource LabelStyle}" DockPanel.Dock="Left" />
                                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                                         <Button x:Name="OpenReleasesBtn" Content="Releases" Padding="8,2" FontSize="11.5" Margin="0,0,5,0" Click="OnOpenReleasesClick" />
                                         <Button x:Name="CheckUpdateBtn" Content="检查更新" Padding="8,2" FontSize="11.5" Click="OnCheckUpdateClick" />
@@ -545,13 +639,8 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                </Expander>
-
-                <DockPanel LastChildFill="False">
-                    <Button Content="恢复默认" DockPanel.Dock="Left" Click="OnResetClick" />
-                    <Button Content="完成" DockPanel.Dock="Right" Background="#D96B8C" BorderBrush="#F08AA9" Click="OnCloseClick" />
-                </DockPanel>
-            </StackPanel>
-        </Border>
-    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
+    </Border>
 </Window>

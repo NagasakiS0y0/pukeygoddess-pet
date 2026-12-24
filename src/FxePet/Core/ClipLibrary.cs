@@ -153,12 +153,24 @@ public sealed class ClipLibrary
                 frames[i] = crop;
             }
 
+            // Keep at most ONE decoded event sprite sheet resident in RAM at any time
+            bool evictedPrevious = _cache.Count > 0;
+            if (evictedPrevious)
+            {
+                _cache.Clear();
+            }
+
             var loaded = new LoadedClip(meta, frames);
             _cache[clipId] = new CachedClipEntry
             {
                 Clip = loaded,
                 LastUsedSec = nowSec >= 0 ? nowSec : 0.0
             };
+
+            if (evictedPrevious)
+            {
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            }
             return loaded;
         }
         catch
