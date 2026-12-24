@@ -13,6 +13,10 @@ struct Settings: Codable {
     var speed: Double = 130
     var crop: Double = 0
     var brightness: Double = 1.0
+    var opacity: Double = 1.0
+    var turnChance: Double = 35
+    var secondStageCups: Int = 4
+    var thirdStageCups: Int = 7
     var thirstyMinutes: Double = 3
     var hidden: Bool = false
     var clickThrough: Bool = false
@@ -29,6 +33,10 @@ struct Settings: Codable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 130
         crop = try c.decodeIfPresent(Double.self, forKey: .crop) ?? 0
         brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 1.0
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        turnChance = try c.decodeIfPresent(Double.self, forKey: .turnChance) ?? 35
+        secondStageCups = try c.decodeIfPresent(Int.self, forKey: .secondStageCups) ?? 4
+        thirdStageCups = try c.decodeIfPresent(Int.self, forKey: .thirdStageCups) ?? 7
         thirstyMinutes = try c.decodeIfPresent(Double.self, forKey: .thirstyMinutes) ?? 3
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         clickThrough = try c.decodeIfPresent(Bool.self, forKey: .clickThrough) ?? false
@@ -36,6 +44,11 @@ struct Settings: Codable {
         liveCapture = try c.decodeIfPresent(Bool.self, forKey: .liveCapture) ?? false
         dailyCount = try c.decodeIfPresent(Int.self, forKey: .dailyCount) ?? 0
         drinkDate = try c.decodeIfPresent(String.self, forKey: .drinkDate) ?? ""
+    }
+
+    var stages: DrinkStages {
+        get { DrinkStages(second: secondStageCups, third: thirdStageCups) }
+        set { secondStageCups = newValue.second; thirdStageCups = newValue.third }
     }
 
     static var file: URL {
@@ -170,7 +183,9 @@ final class PetView: NSView {
         needsDisplay = true
     }
 
-    var mouseDownPoint = NSPoint.zero
+    /// While she asks for a drink the bouncing sprite is hard to hit, so its whole frame accepts clicks.
+    var easyClick = false { didSet { if easyClick != oldValue { markVisualDirty() } } }
+    private var pressPoint = NSPoint.zero
     var dragOffset = CGPoint.zero
     var dragged = false
     var isDragging = false
@@ -230,11 +245,12 @@ final class PetView: NSView {
                              withDestinationRect: CGRect(origin: .zero, size: sprite), context: nil, hints: nil, flipped: false)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { (isDragging || opaque(at: point)) ? self : nil }
+    func accepts(at point: CGPoint) -> Bool { easyClick ? bounds.contains(point) : opaque(at: point) }
+    override func hitTest(_ point: NSPoint) -> NSView? { (isDragging || accepts(at: point)) ? self : nil }
     override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = event.locationInWindow
+        let mouse = NSEvent.mouseLocation
+        pressPoint = mouse
         if let win = window {
-            let mouse = NSEvent.mouseLocation
             dragOffset = CGPoint(x: mouse.x - win.frame.minX, y: mouse.y - win.frame.minY)
         }
         dragged = false
@@ -242,8 +258,9 @@ final class PetView: NSView {
         onDragStart?()
     }
     override func mouseDragged(with event: NSEvent) {
-        dragged = true
         let mouse = NSEvent.mouseLocation
+        if !dragged && hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) < (easyClick ? 10 : 4) { return }
+        dragged = true
         onDrag?(CGPoint(x: mouse.x - dragOffset.x, y: mouse.y - dragOffset.y))
     }
     override func mouseUp(with event: NSEvent) {
@@ -273,7 +290,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var frames: [NSImage] = []
     var clips: [String: Clip] = [:]
     var clipCache: [String: CachedClip] = [:]
-    var mode = "crawl"
+    var mode = "crawl" { didSet { petView?.easyClick = mode == "thirsty" } }
     var clipID = ""
     var frame = 0
     var frameTime = 0.0
@@ -297,6 +314,8 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var updateCheckButton: NSButton?
     var lastDrag = 0.0, lastX = 0.0
     var settingsControls = [String: NSButton]()
+    var settingSliders = [Setting: NSSlider](), settingFields = [Setting: NumberField]()
+    var drinkLabel = NSTextField(labelWithString: "")
     var travel: CGFloat = 0
     var direction: CGFloat = 1
     var fallVelocity: CGFloat = 0
@@ -319,6 +338,9 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.height = min(260, max(28, settings.height))
         settings.speed = min(600, max(20, settings.speed))
         settings.brightness = min(1.40, max(0.30, settings.brightness))
+        settings.opacity = min(1, max(0.15, settings.opacity))
+        settings.turnChance = min(100, max(0, settings.turnChance))
+        settings.stages = settings.stages
         let json = assetRoot.appendingPathComponent("Clips/clips.json")
         if let data = try? Data(contentsOf: json) { clips = (try? JSONDecoder().decode([String: Clip].self, from: data)) ?? [:] }
         for i in 0..<3 { if let image = NSImage(contentsOf: assetRoot.appendingPathComponent("frame_\(i).png")) { frames.append(image) } }
@@ -335,6 +357,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         petView.crop = CGFloat(settings.crop / 100)
         petView.brightness = settings.brightness
         window.contentView = petView
+        window.alphaValue = settings.opacity
         petView.onDragStart = { [weak self] in
             guard let self else { return }
             self.dragAreas = NSScreen.screens.map { $0.frame.insetBy(dx: 3, dy: 3) }
@@ -375,6 +398,10 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         t.tolerance = 0.001
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        settingsWindow?.makeFirstResponder(nil)
     }
 
     func setWindowFrame(_ rect: CGRect) {
@@ -628,7 +655,7 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         ignore = lastHitIgnore
                     } else {
                         let local = window.mouseLocationOutsideOfEventStream
-                        ignore = !petView.opaque(at: local)
+                        ignore = !petView.accepts(at: local)
                         lastHitMouse = globalMouse
                         lastHitRevision = rev
                         lastHitIgnore = ignore
@@ -774,13 +801,14 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let center = CGPoint(x: window.frame.midX, y: window.frame.minY + crawlHeight / 2)
         attachNear(center, maxDistance: .infinity)
     }
-    func tier() -> Int { settings.dailyCount <= 3 ? 1 : settings.dailyCount <= 6 ? 2 : 3 }
+    func tier() -> Int { settings.stages.stage(max(1, settings.dailyCount)) }
     func drink() {
         guard !["closing", "toast", "result"].contains(mode) else { return }
         resetDay()
         settings.hidden = false
         settings.dailyCount += 1; settings.save()
         drinkTier = tier()
+        refreshDrinkLabel()
         scheduleDrink()
         locate(window.frame.midPoint, limit: .infinity, floor: true)
         play("toast_\(drinkTier)", mode: "toast")
@@ -859,9 +887,9 @@ final class PetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        menu.addItem(withTitle: "请她喝一杯", action: #selector(drinkAction), keyEquivalent: "")
         resetDay()
-        menu.addItem(withTitle: "让她现在想喝酒（今日 \(settings.dailyCount) 杯）", action: #selector(thirstyNow), keyEquivalent: "")
+        menu.addItem(withTitle: "请她喝一杯（今日 \(settings.dailyCount) 杯 · 第 \(tier()) 阶段）", action: #selector(drinkAction), keyEquivalent: "")
+        menu.addItem(withTitle: "让她现在想喝酒", action: #selector(thirstyNow), keyEquivalent: "")
         menu.addItem(withTitle: paused ? "继续爬行" : "暂停爬行", action: #selector(togglePause), keyEquivalent: "")
         if NSScreen.screens.count > 1 { menu.addItem(withTitle: "移到另一台显示器", action: #selector(nextDisplay), keyEquivalent: "") }
         menu.addItem(withTitle: "移到当前应用", action: #selector(goToApp), keyEquivalent: "")

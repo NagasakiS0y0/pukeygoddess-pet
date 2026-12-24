@@ -1,4 +1,4 @@
-# macOS 桌宠 1.5.0
+# macOS 桌宠 1.6.0
 
 适用于 Apple Silicon 和 macOS 13 及以上。双击 [PukeyGoddessPet.app](dist/PukeyGoddessPet.app) 启动。左键或右键单击菜单栏的 🍶，也可以右键单击桌宠，打开同一个菜单。选择「隐藏桌宠」或「显示」切换可见性。开启完全穿透后请通过菜单栏操作。
 
@@ -14,7 +14,7 @@
 
 ## 互动
 
-在「设置 → 移动」中支持身高、底部裁切、亮度（30%～140%）、速度、调头、蠕动和转角。「设置 → 窗口」新增「直播模式（透明采集镜像窗）」与手动检查 GitHub Releases 更新（无 API 限流）；「互动」提供随机讨酒间隔、始终开心和音乐律动。想喝酒时单击桌宠，55 秒无响应会恢复爬行。杯数按本地日期重置，第 4 和第 7 杯切换阶段。
+在「设置 → 移动」中支持身高、底部裁切、亮度（30%～140%）、透明度（15%～100%）、速度、调头概率、蠕动和转角。滑条右侧可直接输入数值，回车或关闭窗口时保存，Esc 还原。「设置 → 窗口」新增「直播模式（透明采集镜像窗）」与手动检查 GitHub Releases 更新（无 API 限流）；「互动」提供随机讨酒间隔、始终开心和音乐律动。想喝酒时单击桌宠，55 秒无响应会恢复爬行。杯数按本地日期重置，默认第 4 和第 7 杯切换阶段，可在「设置 → 互动」修改。
 
 在「设置 → 互动」打开「随系统音频律动」即可使用基础模式。它只检查音频输出状态，连续输出约 0.7 秒后开始律动，停止输出约 1 秒后恢复爬行。视频、语音、保持输出的静音应用也可能触发律动。
 
@@ -24,10 +24,10 @@ Mac 1.5.0 将上游的频谱起音检测、多周期自相关、长窗口投票�
 
 ## 构建与测试
 
-在仓库根目录运行 `./macOS/build.sh`。本地构建使用临时签名。几何、晃动与节拍回归测试可在 macOS 目录运行以下命令。
+在仓库根目录运行 `./macOS/build.sh`。本地构建使用临时签名。几何、晃动、节拍、设置与更新回归测试可在 macOS 目录运行以下命令。
 
 ```sh
-swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift TrackChecks.swift -o dist/checks
+swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift Tuning.swift Updater.swift TrackChecks.swift -o dist/checks
 dist/checks
 ```
 

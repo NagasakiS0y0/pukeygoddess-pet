@@ -1,22 +1,42 @@
 import AppKit
 import ServiceManagement
 
-extension PetApp {
+/// Raw values are the slider tags.
+enum Setting: Int {
+    case height = 1, crop, speed, wriggleAmount, wriggleFrequency, thirst, brightness, opacity, turnChance, secondStage, thirdStage
+
+    var range: ValueRange {
+        switch self {
+        case .height: return ValueRange(lo: 28, hi: 260, step: 10)
+        case .crop: return ValueRange(lo: 0, hi: 60, step: 5)
+        case .speed: return ValueRange(lo: 20, hi: 600, step: 20)
+        case .wriggleAmount: return ValueRange(lo: 10, hi: 100, step: 10)
+        case .wriggleFrequency: return ValueRange(lo: 0.5, hi: 5, step: 0.5, decimals: 1)
+        case .thirst: return ValueRange(lo: 1, hi: 15, step: 1)
+        case .brightness: return ValueRange(lo: 30, hi: 140, step: 10)
+        case .opacity: return ValueRange(lo: 15, hi: 100, step: 10)
+        case .turnChance: return RandomTurn.chance
+        case .secondStage, .thirdStage: return DrinkStages.cups
+        }
+    }
+}
+
+extension PetApp: NSWindowDelegate {
     @objc func openSettings() {
         if let panel = settingsWindow {
             syncButtons()
             panel.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
         }
-        let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 448, height: 540), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        panel.title = "桌宠设置"; panel.isReleasedWhenClosed = false; panel.center()
-        let tabs = NSTabView(frame: NSRect(x: 14, y: 12, width: 420, height: 514))
+        let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 448, height: 620), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.title = "桌宠设置"; panel.isReleasedWhenClosed = false; panel.center(); panel.delegate = self
+        let tabs = NSTabView(frame: NSRect(x: 14, y: 12, width: 420, height: 594))
         panel.contentView!.addSubview(tabs)
         var group = NSView()
         var y: CGFloat = 0
         func tab(_ title: String) {
             let t = NSTabViewItem(identifier: title)
             t.label = title; group = NSView(); t.view = group
-            tabs.addTabViewItem(t); y = 432
+            tabs.addTabViewItem(t); y = 512
         }
         func toggle(_ key: String, _ title: String, step: CGFloat = 31) {
             let b = NSButton(checkboxWithTitle: title, target: self, action: #selector(option(_:)))
@@ -24,30 +44,36 @@ extension PetApp {
             b.frame = NSRect(x: 18, y: y, width: 376, height: 22)
             group.addSubview(b); settingsControls[key] = b; y -= step
         }
-        func slider(_ title: String, _ value: Double, _ lo: Double, _ hi: Double, _ tag: Int) {
+        func number(_ setting: Setting, _ title: String, slider hasSlider: Bool = true) {
             let name = NSTextField(labelWithString: title)
-            name.frame = NSRect(x: 20, y: y, width: 140, height: 20)
-            let label = NSTextField(labelWithString: "")
-            label.identifier = NSUserInterfaceItemIdentifier("value\(tag)")
-            label.frame = NSRect(x: 312, y: y, width: 64, height: 20)
-            label.alignment = .right
-            let s = NSSlider(value: value, minValue: lo, maxValue: hi, target: self, action: #selector(slide(_:)))
-            s.tag = tag; s.frame = NSRect(x: 156, y: y, width: 152, height: 22)
-            group.addSubview(name); group.addSubview(label); group.addSubview(s)
-            displayValue(s); y -= 37
+            name.frame = NSRect(x: 20, y: y, width: hasSlider ? 124 : 240, height: 20)
+            let field = NumberField(frame: NSRect(x: 278, y: y - 1, width: 108, height: 23), name: title,
+                                    range: setting.range, value: value(of: setting)) { [weak self] in self?.apply(setting, $0) }
+            group.addSubview(name)
+            if hasSlider {
+                let s = NSSlider(value: value(of: setting), minValue: setting.range.lo, maxValue: setting.range.hi, target: self, action: #selector(slide(_:)))
+                s.tag = setting.rawValue
+                s.frame = NSRect(x: 146, y: y, width: 124, height: 22)
+                s.setAccessibilityLabel(title)
+                group.addSubview(s); settingSliders[setting] = s
+            }
+            group.addSubview(field); settingFields[setting] = field
+            y -= 37
         }
 
         tab("移动")
-        slider("高度（点）", settings.height, 28, 260, 1)
-        slider("底部裁切（%）", settings.crop, 0, 60, 2)
-        slider("亮度（%）", settings.brightness * 100, 30, 140, 7)
-        slider("速度（点/秒）", settings.speed, 20, 600, 3)
+        number(.height, "高度（点）")
+        number(.crop, "底部裁切（%）")
+        number(.brightness, "亮度（%）")
+        number(.opacity, "透明度（%）")
+        number(.speed, "速度（点/秒）")
         toggle("random", "随机改变速度")
-        toggle("turn", "偶尔调头")
+        toggle("turn", "随机调头（每 6～10 秒判定一次）")
+        number(.turnChance, "调头概率（%）")
         toggle("smooth", "平滑转角")
         toggle("wriggle", "横向蠕动")
-        slider("蠕动幅度（%）", defaults.double(forKey: "amp"), 10, 100, 4)
-        slider("频率（次/秒）", defaults.double(forKey: "frequency"), 0.5, 5, 5)
+        number(.wriggleAmount, "蠕动幅度（%）")
+        number(.wriggleFrequency, "频率（次/秒）")
 
         tab("窗口")
         toggle("follow", "切换应用或桌面时跟随前台窗口", step: 29)
@@ -94,8 +120,14 @@ extension PetApp {
 
         tab("互动")
         toggle("thirst", "定时想喝酒")
-        slider("随机间隔（分钟）", settings.thirstyMinutes, 1, 15, 6)
+        number(.thirst, "最短间隔（分钟）")
+        settingFields[.thirst]?.toolTip = "实际间隔在该值的 1～2 倍之间随机"
         toggle("happy", "喝酒后总是开心")
+        number(.secondStage, "第 2 阶段起始杯数", slider: false)
+        number(.thirdStage, "第 3 阶段起始杯数", slider: false)
+        drinkLabel.frame = NSRect(x: 20, y: y, width: 368, height: 20)
+        drinkLabel.textColor = .secondaryLabelColor
+        group.addSubview(drinkLabel); y -= 24
         y -= 16
         toggle("music", "随系统音频律动")
         toggle("preciseBeat", "检测 BPM 并同步踩点")
@@ -123,6 +155,10 @@ extension PetApp {
             }
             b.state = v ? .on : .off
         }
+        settingSliders[.turnChance]?.isEnabled = enabled("turn")
+        settingFields[.turnChance]?.isEnabled = enabled("turn")
+        resetDay()
+        refreshDrinkLabel()
     }
 
     @objc func option(_ b: NSButton) {
@@ -149,32 +185,67 @@ extension PetApp {
         syncButtons()
     }
 
-    func displayValue(_ s: NSSlider) {
-        let n = Int(s.doubleValue.rounded())
-        let text: String
-        if s.tag == 5 { text = String(format: "%.1f", s.doubleValue) }
-        else if s.tag == 6 { text = "\(n)–\(n * 2)" }
-        else if s.tag == 7 { text = "\(n)%" }
-        else { text = "\(n)" }
-        (s.superview?.subviews.first { $0.identifier?.rawValue == "value\(s.tag)" } as? NSTextField)?.stringValue = text
+    func value(of setting: Setting) -> Double {
+        switch setting {
+        case .height: return settings.height
+        case .crop: return settings.crop
+        case .speed: return settings.speed
+        case .wriggleAmount: return defaults.double(forKey: "amp")
+        case .wriggleFrequency: return defaults.double(forKey: "frequency")
+        case .thirst: return settings.thirstyMinutes
+        case .brightness: return settings.brightness * 100
+        case .opacity: return settings.opacity * 100
+        case .turnChance: return settings.turnChance
+        case .secondStage: return Double(settings.stages.second)
+        case .thirdStage: return Double(settings.stages.third)
+        }
     }
 
     @objc func slide(_ s: NSSlider) {
-        let v = s.doubleValue.rounded()
-        switch s.tag {
-        case 1: settings.height = v
-        case 2: settings.crop = v
-        case 3: settings.speed = v
-        case 4: defaults.set(v, forKey: "amp")
-        case 5: defaults.set(s.doubleValue, forKey: "frequency")
-        case 7:
-            settings.brightness = min(1.40, max(0.30, v / 100.0))
+        guard let setting = Setting(rawValue: s.tag) else { return }
+        apply(setting, setting.range.normalize(s.doubleValue))
+    }
+
+    func apply(_ setting: Setting, _ v: Double) {
+        switch setting {
+        case .height: settings.height = v
+        case .crop: settings.crop = v
+        case .speed: settings.speed = v
+        case .wriggleAmount: defaults.set(v, forKey: "amp")
+        case .wriggleFrequency: defaults.set(v, forKey: "frequency")
+        case .thirst: settings.thirstyMinutes = v; scheduleDrink()
+        case .brightness:
+            settings.brightness = v / 100
             petView.brightness = settings.brightness
             pushLiveSnapshot(now: lastTime)
-        default: settings.thirstyMinutes = v; scheduleDrink()
+        case .opacity:
+            settings.opacity = v / 100
+            window.alphaValue = settings.opacity
+            pushLiveSnapshot(now: lastTime)
+        case .turnChance: settings.turnChance = v
+        case .secondStage: settings.stages = DrinkStages(second: Int(v), third: settings.thirdStageCups)
+        case .thirdStage: settings.stages = DrinkStages(second: settings.secondStageCups, third: Int(v))
         }
-        if s.tag <= 2 { scan(manual: true); restoreCrawl() }
-        displayValue(s); settings.save()
+        if setting == .height || setting == .crop { scan(manual: true); restoreCrawl() }
+        if setting == .secondStage || setting == .thirdStage {
+            // Either limit can move the other, so show both.
+            settingFields[.secondStage]?.show(value(of: .secondStage))
+            settingFields[.thirdStage]?.show(value(of: .thirdStage))
+            refreshDrinkLabel()
+        }
+        settingSliders[setting]?.doubleValue = v
+        if let field = settingFields[setting], field.value != value(of: setting) { field.show(value(of: setting)) }
+        settings.save()
+    }
+
+    func refreshDrinkLabel() {
+        drinkLabel.stringValue = "今日已共饮 \(settings.dailyCount) 杯（当前第 \(tier()) 阶段）"
+    }
+
+    /// Closing the window does not end editing by itself, which would drop a typed value.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.makeFirstResponder(nil)
+        return true
     }
 
     @objc func checkUpdatesAction() {

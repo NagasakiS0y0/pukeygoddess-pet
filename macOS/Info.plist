@@ -6,10 +6,10 @@
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundleName</key><string>樊醺儿桌面宠物</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.5.0</string>
+<key>CFBundleShortVersionString</key><string>1.6.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSScreenCaptureDescription</key><string>开启音乐律动后分析系统音频节拍。</string>
-<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleVersion</key><string>16</string>
 <key>NSAudioCaptureUsageDescription</key><string>用系统播放的声音估算节拍，让桌宠随音乐律动。</string>
 </dict></plist>

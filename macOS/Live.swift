@@ -11,6 +11,7 @@ struct PetRenderSnapshot {
     var squeeze: CGFloat
     var dizzy: Double
     var brightness: Double
+    var opacity: Double
     var petCenter: CGPoint
     var windowSize: CGSize
     var workArea: CGRect
@@ -118,6 +119,9 @@ final class LiveCaptureView: NSView {
 
         ctx.saveGState()
         ctx.clip(to: CGRect(x: ox, y: oy, width: mappedW, height: mappedH))
+        // The desktop window fades through alphaValue, which this mirror does not share.
+        let faded = s.opacity < 0.995
+        if faded { ctx.setAlpha(s.opacity); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
         PetSpriteRenderer.draw(
             in: ctx,
             center: center,
@@ -131,6 +135,7 @@ final class LiveCaptureView: NSView {
             dizzy: s.dizzy,
             brightness: s.brightness
         )
+        if faded { ctx.endTransparencyLayer() }
         ctx.restoreGState()
     }
 }
@@ -200,6 +205,7 @@ extension PetApp {
             squeeze: petView.squeeze,
             dizzy: petView.dizzy,
             brightness: settings.brightness,
+            opacity: settings.opacity,
             petCenter: window.frame.midPoint,
             windowSize: window.frame.size,
             workArea: area
