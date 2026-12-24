@@ -13,7 +13,7 @@ extension PetApp {
         scheduleDrink()
         resetDay()
         exploreAt=lastTime+40
-        nextTurn=lastTime+Double.random(in:12...32)
+        nextTurn=lastTime+RandomTurn.delay()
     }
     func resetDay() {
         let d=Calendar.current.dateComponents([.year,.month,.day],from:Date())
@@ -80,8 +80,8 @@ extension PetApp {
     }
     func advanceWalk(_ dt:Double) {
         if lastTime>=nextTurn {
-            if enabled("turn") { direction *= -1 }
-            nextTurn=lastTime+Double.random(in:12...32)
+            if enabled("turn") && RandomTurn.happens(chance:settings.turnChance) { direction *= -1 }
+            nextTurn=lastTime+RandomTurn.delay()
         }
         if lastTime>=nextSpeed {
             targetSpeed=Double.random(in:20...600)

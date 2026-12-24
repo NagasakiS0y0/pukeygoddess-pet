@@ -122,7 +122,7 @@ jobs:
         working-directory: macOS
         run: |
           mkdir -p dist
-          swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift TrackChecks.swift -o dist/checks
+          swiftc -O -target arm64-apple-macos13.0 Track.swift Outline.swift Music.swift Playback.swift Seam.swift Tuning.swift Updater.swift TrackChecks.swift -o dist/checks
           ./dist/checks
 
       - name: Build macOS app bundle

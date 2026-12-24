@@ -30,7 +30,43 @@ import CoreGraphics
         play(144,8)
         precondition(abs(analyzer.pulse.bpm-144)<1)
     }
+    static func checkTuning() {
+        let speed=ValueRange(lo:20,hi:600,step:20), hz=ValueRange(lo:0.5,hi:5,step:0.5,decimals:1)
+        precondition(speed.stepped(130,up:true)==140 && speed.stepped(130,up:false)==120)
+        precondition(speed.stepped(140,up:true)==160 && speed.stepped(140,up:false)==120)
+        precondition(speed.stepped(600,up:true)==600 && speed.stepped(20,up:false)==20)
+        var v=0.5
+        for _ in 0..<9 { v=hz.stepped(v,up:true) }
+        precondition(v==5 && hz.text(v)=="5.0" && speed.text(130)=="130")
+        precondition(ValueRange(lo:28,hi:260,step:10).stepped(28,up:true)==30)
+        precondition(ValueRange(lo:15,hi:100,step:10).stepped(20,up:false)==15)
+        precondition(speed.parse(" 250 % ")==250 && speed.parse("9999")==600 && speed.parse("-3")==20)
+        precondition(hz.parse("2,46")==2.5)
+        for bad in ["","abc","nan","inf","%"] { precondition(speed.parse(bad)==nil) }
+        let usual=DrinkStages(second:4,third:7)
+        precondition([1,3,4,6,7,50].map(usual.stage)==[1,1,2,2,3,3])
+        precondition(DrinkStages(second:9,third:7)==DrinkStages(second:9,third:9))
+        precondition(DrinkStages(second:9,third:9).stage(8)==1 && DrinkStages(second:9,third:9).stage(9)==3)
+        precondition(DrinkStages(second:-5,third:5000)==DrinkStages(second:1,third:999))
+        for _ in 0..<1000 {
+            precondition(!RandomTurn.happens(chance:0) && RandomTurn.happens(chance:100))
+            precondition((6...10).contains(RandomTurn.delay()))
+        }
+        precondition(RandomTurn.happens(chance:35,roll:34.9) && !RandomTurn.happens(chance:35,roll:35))
+    }
+    static func checkUpdates() {
+        func page(_ tags:String...)->String { tags.map{"<a href=\"/NagasakiS0y0/pukeygoddess-pet/releases/tag/\($0)\">"}.joined() }
+        precondition(AppUpdater.evaluate(page("v1.6.1","v1.6.0"),current:"1.5.0")==nil)
+        if case .updateAvailable(let tag,let version,let url)?=AppUpdater.evaluate(page("v9.0.0","mac-v1.9.0","mac-v1.10.0"),current:"1.9.0") {
+            precondition(tag=="mac-v1.10.0" && version=="1.10.0" && url.absoluteString.hasSuffix("/releases/tag/mac-v1.10.0"))
+        } else { preconditionFailure() }
+        for old in ["mac-v1.6.0","mac-v1.5.0"] {
+            guard case .upToDate?=AppUpdater.evaluate(page(old),current:"1.6.0") else { preconditionFailure() }
+        }
+    }
     static func main() {
+        checkTuning()
+        checkUpdates()
         checkTempo(rate:48000)
         checkTempo(rate:44100)
         for area in [CGRect(x:3,y:90,width:1434,height:770),CGRect(x:90,y:3,width:1347,height:857),CGRect(x:-1440,y:-100,width:1350,height:857)] {
@@ -111,6 +147,6 @@ import CoreGraphics
         var sparse=Pulse()
         for i in 0..<800 { sparse.push(i%50==0 ? 0.08:0) }
         precondition(sparse.active && abs(sparse.bpm-120)<1)
-        print("Seams, sparse pulse, 18 layouts, disjoint/overlap/gap/maximized, shake, 90/120/150 BPM and silence OK")
+        print("Seams, sparse pulse, 18 layouts, disjoint/overlap/gap/maximized, shake, 90/120/150 BPM and silence, settings, stages, updates OK")
     }
 }
