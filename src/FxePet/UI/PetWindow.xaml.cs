@@ -24,6 +24,8 @@ public partial class PetWindow : Window
 
     // Click vs Drag disambiguation (so tapping in Thirsty state drinks together cleanly)
     private bool _mouseDown;
+    private bool _magnetDragActive;
+    private bool _prevLmbDown;
     private bool _dragStarted;
     private int _mouseDownX;
     private int _mouseDownY;
@@ -95,6 +97,42 @@ public partial class PetWindow : Window
         if (dt < 0.002) return; // Deduplicate rare double-fire on same frame
         _lastTickSec = now;
 
+        // Magnetic click-catch while flying in mid-air (works even when the user clicks slightly
+        // outside the spinning sprite so catching her feels effortless).
+        bool lmbDownNow = Win32Api.IsLeftMouseButtonDown();
+        bool canInteract = Visibility == Visibility.Visible &&
+                           !_settings.Paused &&
+                           !_settings.ClickThrough &&
+                           !Win32Api.IsRightMouseButtonDown();
+
+        if (_magnetDragActive)
+        {
+            if (lmbDownNow && Visibility == Visibility.Visible && !_settings.Paused)
+            {
+                if (Win32Api.GetCursorPos(out var pt))
+                    _controller.UpdateDrag(pt.X, pt.Y, dt);
+            }
+            else
+            {
+                _magnetDragActive = false;
+                if (Win32Api.GetCursorPos(out var pt))
+                    _controller.EndDrag(pt.X, pt.Y);
+            }
+        }
+        else if (lmbDownNow &&
+                 !_prevLmbDown &&
+                 !_mouseDown &&
+                 canInteract &&
+                 _controller.State == PetState.Falling &&
+                 Win32Api.GetCursorPos(out var catchPt))
+        {
+            if (_controller.TryBeginMagneticCatch(catchPt.X, catchPt.Y))
+            {
+                _magnetDragActive = true;
+            }
+        }
+        _prevLmbDown = lmbDownNow;
+
         var snapshot = _controller.Tick(dt);
 
         if (!snapshot.Visible)
@@ -110,8 +148,10 @@ public partial class PetWindow : Window
             ApplyWindowStyles();
         }
 
-        // Show inviting hand cursor when waiting to drink together!
-        var desiredCursor = snapshot.State == PetState.Thirsty ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
+        // Show inviting hand cursor when waiting to drink together or catchable in mid-air!
+        var desiredCursor = (snapshot.State == PetState.Thirsty || snapshot.State == PetState.Falling)
+            ? System.Windows.Input.Cursors.Hand
+            : System.Windows.Input.Cursors.Arrow;
         if (Cursor != desiredCursor)
             Cursor = desiredCursor;
 
@@ -180,13 +220,31 @@ public partial class PetWindow : Window
     {
         if (_settings.ClickThrough || _controller.State == PetState.Closing) return;
 
+        if (_magnetDragActive)
+        {
+            // Promote an already-active magnetic catch into captured window drag cleanly
+            _magnetDragActive = false;
+            _mouseDown = true;
+            _dragStarted = true;
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+
         if (Win32Api.GetCursorPos(out var pt))
         {
             _mouseDown = true;
             _dragStarted = false;
             _mouseDownX = pt.X;
             _mouseDownY = pt.Y;
-            CaptureMouse();
+            bool captured = CaptureMouse();
+            // Catch immediately on press while falling so the top stops right in hand
+            // instead of slipping through before the 6px drag threshold is reached.
+            if (captured && _controller.State == PetState.Falling)
+            {
+                _dragStarted = true;
+                _controller.BeginMagneticCatch(pt.X, pt.Y);
+            }
             e.Handled = true;
         }
     }

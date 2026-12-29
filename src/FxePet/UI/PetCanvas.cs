@@ -107,6 +107,10 @@ public static class PetSpriteRenderer
         {
             dc.PushTransform(new RotateTransform(snapshot.RotationDeg, 0, -h * 0.5));
         }
+        else if (snapshot.State == PetState.Dragging)
+        {
+            dc.PushTransform(new RotateTransform(snapshot.RotationDeg, 0, -h * PetController.DragPivotHeightRatio));
+        }
         else
         {
             dc.PushTransform(new RotateTransform(snapshot.RotationDeg, 0, 0));
@@ -311,11 +315,22 @@ public static class PetSpriteRenderer
 /// </summary>
 public sealed class PetCanvas : FrameworkElement
 {
+    // Alpha = 1/255 is visually imperceptible yet non-zero so Win32 layered-window
+    // hit-testing reliably catches clicks around the fast-spinning top mid-air.
+    private static readonly SolidColorBrush CatchHitBrush = CreateCatchHitBrush();
+
     private ClipLibrary? _clipLibrary;
     private PetRenderSnapshot? _snapshot;
     private PetRenderSnapshot? _lastRendered;
     private double _lastDpiX = -1.0;
     private double _lastDpiY = -1.0;
+
+    private static SolidColorBrush CreateCatchHitBrush()
+    {
+        var b = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        b.Freeze();
+        return b;
+    }
 
     public PetCanvas()
     {
@@ -398,13 +413,33 @@ public sealed class PetCanvas : FrameworkElement
         var dpi = VisualTreeHelper.GetDpi(this);
         double invDpiX = dpi.DpiScaleX > 0 ? 1.0 / dpi.DpiScaleX : 1.0;
         double invDpiY = dpi.DpiScaleY > 0 ? 1.0 / dpi.DpiScaleY : 1.0;
+        double anchorLocalX = ActualWidth * 0.5;
+        double anchorLocalY = ActualHeight * 0.5;
+
+        if (_snapshot.State == PetState.Falling)
+        {
+            double w = _snapshot.RenderWidth * invDpiX;
+            double h = _snapshot.RenderHeight * invDpiY;
+            double maxFit = Math.Max(0.0, Math.Min(anchorLocalX, anchorLocalY - h * 0.5) - 2.0);
+            double desiredRadius = Math.Max(Math.Max(w, h) * 0.88, 56.0 * Math.Min(invDpiX, invDpiY));
+            double catchRadius = Math.Min(desiredRadius, maxFit);
+            if (catchRadius > 1.0)
+            {
+                dc.DrawEllipse(
+                    CatchHitBrush,
+                    null,
+                    new Point(anchorLocalX, anchorLocalY - h * 0.5),
+                    catchRadius,
+                    catchRadius);
+            }
+        }
 
         PetSpriteRenderer.DrawPet(
             dc,
             _snapshot,
             _clipLibrary,
-            anchorLocalX: ActualWidth * 0.5,
-            anchorLocalY: ActualHeight * 0.5,
+            anchorLocalX: anchorLocalX,
+            anchorLocalY: anchorLocalY,
             scaleX: invDpiX,
             scaleY: invDpiY,
             canvasWidth: ActualWidth,
