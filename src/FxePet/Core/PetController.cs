@@ -1,5 +1,6 @@
 using FxePet.Geometry;
 using FxePet.Native;
+using System.Diagnostics;
 
 namespace FxePet.Core;
 
@@ -50,6 +51,7 @@ public sealed class PetController
 {
     public const double CrawlSpriteAspectRatio = 496.0 / 374.0;
     public const double EventStandingHeightMultiplier = 1.65;
+    public const double DragPivotHeightRatio = 0.82;
 
     private readonly DesktopWindowScanner _scanner;
     private readonly AudioSessionFilter _audioSessionFilter;
@@ -148,20 +150,28 @@ public sealed class PetController
     private Action? _onShutdownFinished;
 
     // Falling & Dizzy physics
+    private const double FallGravity = 2400.0;
+    private static readonly double[] FloorBounceRestitution = { 0.64, 0.52, 0.38, 0.25 };
     private double _velX;
     private double _velY;
     private double _angularVelDeg;
+    private int _floorBounceCount;
     private double _dizzyTimerSec;
+    private double _dizzyImpactScale = 1.0;
     private const double DizzyDurationSec = 1.65;
     private bool _landingAttachedToFloor;
     private double _fallIgnoreWindowFloorsUntilSec;
     private IntPtr _fallIgnoreHwnd = IntPtr.Zero;
 
-    // Dragging & throw inertia tracking
-    private readonly List<(double TimeSec, double X, double Y)> _dragSamples = new(16);
-    private double _dragPrevX;
-    private double _dragPrevTimeSec;
+    // Dragging & throw inertia tracking (real monotonic clock so release velocity matches cursor 1:1)
+    private readonly Stopwatch _dragClock = Stopwatch.StartNew();
+    private readonly List<(double TimeSec, double X, double Y)> _dragSamples = new(32);
+    private double _dragPrevTickX;
     private double _dragSmoothVelX;
+    private double _dragAngularVelDeg;
+    private bool _magnetPulling;
+    private double _dragTargetX;
+    private double _dragTargetY;
 
     // Fullscreen & visibility
     private bool _manualHidden;
@@ -464,48 +474,126 @@ public sealed class PetController
         }
     }
 
-    public void BeginDrag(double cursorX, double cursorY)
+    public bool TryBeginMagneticCatch(double cursorX, double cursorY)
+    {
+        if (State != PetState.Falling) return false;
+
+        double centerX = _anchorX;
+        double centerY = _anchorY - CrawlHeight * 0.5;
+        var wa = _contour.GetMonitorWorkAreaForPoint(centerX, centerY);
+        double magnetRadius = Math.Max(
+            Math.Clamp(Math.Min(wa.Width, wa.Height) * 0.35, 300.0, 520.0),
+            CrawlWidth * 2.2);
+
+        double dx = cursorX - centerX;
+        double dy = cursorY - centerY;
+        if (dx * dx + dy * dy > magnetRadius * magnetRadius)
+            return false;
+
+        BeginMagneticCatch(cursorX, cursorY);
+        return true;
+    }
+
+    public void BeginMagneticCatch(double cursorX, double cursorY)
     {
         if (State == PetState.Closing) return;
 
+        if (State != PetState.Falling)
+        {
+            BeginDrag(cursorX, cursorY);
+            return;
+        }
+
+        double targetX = cursorX;
+        double targetY = cursorY + CrawlHeight * 0.45;
+        double dx = targetX - _anchorX;
+        double dy = targetY - _anchorY;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        bool pullSmoothly = dist > CrawlHeight * 0.65;
+
+        double now = _dragClock.Elapsed.TotalSeconds;
         ExitClipStateTo(PetState.Dragging);
         _attachedHwnd = IntPtr.Zero;
         _fallIgnoreHwnd = IntPtr.Zero;
         _fallIgnoreWindowFloorsUntilSec = 0;
-        _dragPrevX = cursorX;
-        _dragPrevTimeSec = _elapsedSec;
+        _dragPrevTickX = cursorX;
         _dragSmoothVelX = 0;
+        _dragAngularVelDeg = 0;
         _dragSamples.Clear();
-        _dragSamples.Add((_elapsedSec, cursorX, cursorY));
-        _squashX = 1.0;
-        _squashY = 1.0;
+        _dragSamples.Add((now, cursorX, cursorY));
+        _targetRotationDeg = 0;
+        _dragTargetX = targetX;
+        _dragTargetY = targetY;
+
+        if (pullSmoothly)
+        {
+            // Keep current world position and magnetically zip toward the cursor in Tick
+            _magnetPulling = true;
+            _squashX = 1.0;
+            _squashY = 1.0;
+        }
+        else
+        {
+            _magnetPulling = false;
+            _squashX = 1.18;
+            _squashY = 0.84;
+            _anchorX = targetX;
+            _anchorY = targetY;
+        }
+    }
+
+    public void BeginDrag(double cursorX, double cursorY)
+    {
+        if (State == PetState.Closing) return;
+
+        double now = _dragClock.Elapsed.TotalSeconds;
+        bool wasFalling = State == PetState.Falling;
+        ExitClipStateTo(PetState.Dragging);
+        _attachedHwnd = IntPtr.Zero;
+        _fallIgnoreHwnd = IntPtr.Zero;
+        _fallIgnoreWindowFloorsUntilSec = 0;
+        _dragPrevTickX = cursorX;
+        _dragSmoothVelX = 0;
+        _dragAngularVelDeg = 0;
+        _dragSamples.Clear();
+        _dragSamples.Add((now, cursorX, cursorY));
+        _targetRotationDeg = 0;
+        _magnetPulling = false;
+        _squashX = wasFalling ? 1.18 : 1.0;
+        _squashY = wasFalling ? 0.84 : 1.0;
         _anchorX = cursorX;
         _anchorY = cursorY + CrawlHeight * 0.45;
+        _dragTargetX = _anchorX;
+        _dragTargetY = _anchorY;
     }
 
     public void UpdateDrag(double cursorX, double cursorY, double dt)
     {
         if (State != PetState.Dragging) return;
 
-        double now = _elapsedSec;
-        double realDt = Math.Max(0.004, now - _dragPrevTimeSec);
-        double vx = (cursorX - _dragPrevX) / realDt;
-        _dragSmoothVelX = _dragSmoothVelX * 0.72 + vx * 0.28;
-        _dragPrevX = cursorX;
-        _dragPrevTimeSec = now;
+        double now = _dragClock.Elapsed.TotalSeconds;
+        if (_dragSamples.Count > 0 && now - _dragSamples[^1].TimeSec < 0.001)
+        {
+            _dragSamples[^1] = (_dragSamples[^1].TimeSec, cursorX, cursorY);
+        }
+        else
+        {
+            _dragSamples.Add((now, cursorX, cursorY));
+        }
 
-        _dragSamples.Add((now, cursorX, cursorY));
         int prune = 0;
-        while (prune < _dragSamples.Count && now - _dragSamples[prune].TimeSec > 0.068)
+        while (prune < _dragSamples.Count && now - _dragSamples[prune].TimeSec > 0.100)
             prune++;
         if (prune > 0)
             _dragSamples.RemoveRange(0, prune);
 
-        _anchorX = cursorX;
-        _anchorY = cursorY + CrawlHeight * 0.45;
-
-        // Playful pendulum swing proportional to drag horizontal velocity
-        _targetRotationDeg = Math.Clamp(-_dragSmoothVelX * 0.025, -32, 32);
+        _dragTargetX = cursorX;
+        _dragTargetY = cursorY + CrawlHeight * 0.45;
+        if (!_magnetPulling)
+        {
+            _anchorX = _dragTargetX;
+            _anchorY = _dragTargetY;
+        }
 
         // Switch active monitor seamlessly if dragged onto another display
         UpdateActiveMonitorForPosition(cursorX, cursorY);
@@ -515,27 +603,23 @@ public sealed class PetController
     {
         if (State != PetState.Dragging) return;
 
+        double now = _dragClock.Elapsed.TotalSeconds;
+        _magnetPulling = false;
         UpdateActiveMonitorForPosition(cursorX, cursorY);
-        _contour = ScanCurrentMonitorSync();
 
-        // Compute punchy release throw velocity from recent ~68ms drag samples
-        double throwVx = 0;
-        double throwVy = 0;
-        if (_dragSamples.Count >= 2)
-        {
-            var oldest = _dragSamples[0];
-            double span = Math.Max(0.012, _elapsedSec - oldest.TimeSec);
-            double idleTime = _elapsedSec - _dragSamples[^1].TimeSec;
-            if (idleTime < 0.085)
-            {
-                throwVx = Math.Clamp(((cursorX - oldest.X) / span) * 1.05, -2350.0, 2350.0);
-                throwVy = Math.Clamp(((cursorY - oldest.Y) / span) * 1.05, -1950.0, 1450.0);
-            }
-        }
+        // Compute silky 1:1 release velocity using real monotonic timestamps so slow tosses
+        // fly low, fast flicks fly high, and launch speed seamlessly matches the cursor.
+        var (rawVx, rawVy) = ComputeReleaseVelocity(now, cursorX, cursorY);
         _dragSamples.Clear();
 
+        double maxVx = 2800.0 * _visualDpiRatio;
+        double maxUpSpeed = 3000.0 * _visualDpiRatio;
+        double maxDownSpeed = 2400.0 * _visualDpiRatio;
+        double throwVx = Math.Clamp(rawVx, -maxVx, maxVx);
+        double throwVy = Math.Clamp(rawVy, -maxUpSpeed, maxDownSpeed);
+
         double throwSpeed = Math.Sqrt(throwVx * throwVx + throwVy * throwVy);
-        bool isFlickThrow = throwSpeed >= 300.0;
+        bool isFlickThrow = throwSpeed >= 240.0;
 
         // Gentle placement near an edge -> snap directly onto it!
         if (!isFlickThrow)
@@ -552,11 +636,79 @@ public sealed class PetController
             }
         }
 
-        // Flick throw or mid-air drop -> launch into parabolic flight with strong inertia!
+        // Launch 1:1 with exact mouse release speed (zero abrupt slowdown / stutter on release!).
         TriggerFall(
-            initialVx: isFlickThrow ? throwVx : throwVx * 0.65,
-            initialVy: isFlickThrow ? throwVy : Math.Max(0, throwVy * 0.65),
+            initialVx: throwVx,
+            initialVy: throwVy,
             ignoreWindowFloorsSec: isFlickThrow ? 0.22 : 0.0);
+    }
+
+    private (double Vx, double Vy) ComputeReleaseVelocity(double now, double cursorX, double cursorY)
+    {
+        if (_dragSamples.Count == 0)
+            return (0, 0);
+
+        // Hand paused before letting go -> clean drop with zero residual throw velocity.
+        double lastT = _dragSamples[^1].TimeSec;
+        if (now - lastT > 0.065)
+            return (0, 0);
+
+        const double maxWindowSec = 0.075;
+        const double maxGapSec = 0.045;
+        const double decayTauSec = 0.032;
+
+        double weightSum = 0;
+        double weightedVx = 0;
+        double weightedVy = 0;
+
+        double currT = now;
+        double currX = cursorX;
+        double currY = cursorY;
+
+        double tailDt = currT - lastT;
+        if (tailDt >= 0.001 && tailDt <= maxGapSec)
+        {
+            double lastX = _dragSamples[^1].X;
+            double lastY = _dragSamples[^1].Y;
+            double w = tailDt * Math.Exp(-(0.5 * tailDt) / decayTauSec);
+            weightedVx += ((currX - lastX) / tailDt) * w;
+            weightedVy += ((currY - lastY) / tailDt) * w;
+            weightSum += w;
+            currT = lastT;
+            currX = lastX;
+            currY = lastY;
+        }
+        else if (tailDt < 0.001)
+        {
+            currT = lastT;
+        }
+
+        for (int i = _dragSamples.Count - 2; i >= 0; i--)
+        {
+            var prev = _dragSamples[i];
+            double dtSeg = currT - prev.TimeSec;
+            if (dtSeg <= 0.0005)
+                continue;
+            if (dtSeg > maxGapSec)
+                break;
+            if (now - prev.TimeSec > maxWindowSec && weightSum > 0)
+                break;
+
+            double midAge = now - 0.5 * (currT + prev.TimeSec);
+            double w = dtSeg * Math.Exp(-midAge / decayTauSec);
+            weightedVx += ((currX - prev.X) / dtSeg) * w;
+            weightedVy += ((currY - prev.Y) / dtSeg) * w;
+            weightSum += w;
+
+            currT = prev.TimeSec;
+            currX = prev.X;
+            currY = prev.Y;
+        }
+
+        if (weightSum <= 1e-6)
+            return (0, 0);
+
+        return (weightedVx / weightSum, weightedVy / weightSum);
     }
 
     public PetRenderSnapshot Tick(double dt)
@@ -654,8 +806,57 @@ public sealed class PetController
                     TickDizzy(dt);
                     break;
                 case PetState.Dragging:
-                    _visualRotationDeg = SlewAngle(_visualRotationDeg, _targetRotationDeg, 540.0 * dt);
+                {
+                    // Update smoothed horizontal hand speed each frame so stopping decays cleanly to 0
+                    double rawTickVx = (_dragTargetX - _dragPrevTickX) / dt;
+                    _dragPrevTickX = _dragTargetX;
+                    rawTickVx = Math.Clamp(rawTickVx, -2600.0, 2600.0);
+                    double velLerp = 1.0 - Math.Exp(-18.0 * dt);
+                    _dragSmoothVelX += (rawTickVx - _dragSmoothVelX) * velLerp;
+
+                    if (_magnetPulling)
+                    {
+                        double pullLerp = 1.0 - Math.Exp(-26.0 * dt);
+                        _anchorX += (_dragTargetX - _anchorX) * pullLerp;
+                        _anchorY += (_dragTargetY - _anchorY) * pullLerp;
+                        double mdx = _dragTargetX - _anchorX;
+                        double mdy = _dragTargetY - _anchorY;
+                        if (mdx * mdx + mdy * mdy <= 4.0)
+                        {
+                            _anchorX = _dragTargetX;
+                            _anchorY = _dragTargetY;
+                            _magnetPulling = false;
+                            _squashX = 1.18;
+                            _squashY = 0.84;
+                        }
+                        if (_settings.MultiMonitorCrawlEnabled)
+                        {
+                            UpdateActiveMonitorForPosition(_anchorX, _anchorY);
+                        }
+                    }
+
+                    // Silky damped pendulum spring (sub-stepped for stability across all refresh rates)
+                    // Pulling right (+Vx) swings the hanging body left (+deg around top pivot).
+                    double targetDeg = Math.Clamp(_dragSmoothVelX * 0.028, -48.0, 48.0);
+                    const double omega = 16.0;
+                    const double zeta = 0.34;
+                    const double stiffness = omega * omega;
+                    const double damping = 2.0 * zeta * omega;
+
+                    double angle = NormalizeSignedAngle(_visualRotationDeg);
+                    double rem = dt;
+                    while (rem > 1e-6)
+                    {
+                        double step = Math.Min(rem, 0.006);
+                        double err = NormalizeSignedAngle(targetDeg - angle);
+                        double accel = stiffness * err - damping * _dragAngularVelDeg;
+                        _dragAngularVelDeg = Math.Clamp(_dragAngularVelDeg + accel * step, -960.0, 960.0);
+                        angle = NormalizeSignedAngle(angle + _dragAngularVelDeg * step);
+                        rem -= step;
+                    }
+                    _visualRotationDeg = NormalizeAngle(angle);
                     break;
+                }
                 case PetState.MusicDancing:
                     TickMusicDancing(dt);
                     break;
@@ -1415,12 +1616,23 @@ public sealed class PetController
         double ignoreWindowFloorsSec = 0.0,
         IntPtr ignoreHwnd = default)
     {
+        // Preserve visual sprite center when switching from Dragging's top pivot to Falling's center pivot
+        if (State == PetState.Dragging && Math.Abs(_visualRotationDeg) > 0.1)
+        {
+            double rad = _visualRotationDeg * Math.PI / 180.0;
+            double d = (DragPivotHeightRatio - 0.5) * CrawlHeight;
+            _anchorX -= d * Math.Sin(rad);
+            _anchorY -= d * (1.0 - Math.Cos(rad));
+        }
+
         ExitClipStateTo(PetState.Falling);
         _attachedHwnd = IntPtr.Zero;
+        _floorBounceCount = 0;
         _velX = initialVx;
         _velY = initialVy;
         double spinSign = Math.Abs(initialVx) > 60 ? Math.Sign(initialVx) : (_direction >= 0 ? -1 : 1);
-        double spinMag = Math.Clamp(380.0 + Math.Abs(initialVx) * 0.45, 380.0, 960.0);
+        double throwMag = Math.Sqrt(initialVx * initialVx + initialVy * initialVy);
+        double spinMag = Math.Clamp(200.0 + throwMag * 0.36, 200.0, 980.0);
         _angularVelDeg = spinSign * spinMag;
         _squashX = 0.92;
         _squashY = 1.12;
@@ -1430,11 +1642,10 @@ public sealed class PetController
 
     private void TickFalling(double dt)
     {
-        const double gravity = 2200.0;
         double prevX = _anchorX;
         double prevY = _anchorY;
 
-        _velY += gravity * _visualDpiRatio * dt;
+        _velY += FallGravity * _visualDpiRatio * dt;
         // Natural light air drag for a crisp parabolic throw
         _velX *= Math.Pow(0.70, dt);
         double nextX = _anchorX + _velX * dt;
@@ -1456,8 +1667,10 @@ public sealed class PetController
                 nextX = _velX < 0
                     ? Math.Max(curWa.Left + halfW, prevX)
                     : Math.Min(curWa.Right - halfW, prevX);
-                _velX = -_velX * 0.62;
+                _velX = -_velX * 0.68;
                 _angularVelDeg = -_angularVelDeg * 0.85;
+                _squashX = 0.78;
+                _squashY = 1.24;
             }
         }
         else
@@ -1466,14 +1679,18 @@ public sealed class PetController
             if (nextX < wa.Left + halfW)
             {
                 nextX = wa.Left + halfW;
-                _velX = Math.Abs(_velX) * 0.62;
+                _velX = Math.Abs(_velX) * 0.68;
                 _angularVelDeg = -_angularVelDeg * 0.85;
+                _squashX = 0.78;
+                _squashY = 1.24;
             }
             else if (nextX > wa.Right - halfW)
             {
                 nextX = wa.Right - halfW;
-                _velX = -Math.Abs(_velX) * 0.62;
+                _velX = -Math.Abs(_velX) * 0.68;
                 _angularVelDeg = -_angularVelDeg * 0.85;
+                _squashX = 0.78;
+                _squashY = 1.24;
             }
         }
 
@@ -1485,7 +1702,9 @@ public sealed class PetController
             nextY = colWa.Top + CrawlHeight;
             if (_velY < 0)
             {
-                _velY = Math.Abs(_velY) * 0.48;
+                _velY = Math.Abs(_velY) * 0.40;
+                _squashX = 1.22;
+                _squashY = 0.80;
             }
         }
 
@@ -1508,12 +1727,38 @@ public sealed class PetController
                 ignoreHwnd: _fallIgnoreHwnd);
             if (_anchorY >= floorY)
             {
+                double impactVy = _velY;
+                double restitution = _floorBounceCount < FloorBounceRestitution.Length
+                    ? FloorBounceRestitution[_floorBounceCount]
+                    : 0.0;
+                double reboundVy = impactVy * restitution;
+                double minBounceVy = 85.0 * _visualDpiRatio;
+
+                if (_floorBounceCount < FloorBounceRestitution.Length && reboundVy >= minBounceVy)
+                {
+                    _floorBounceCount++;
+                    _anchorY = floorY - 0.5;
+                    _velY = -reboundVy;
+                    _velX *= 0.72;
+
+                    double spinSign = Math.Abs(_velX) > 40 ? Math.Sign(_velX) : Math.Sign(_angularVelDeg == 0 ? 1 : _angularVelDeg);
+                    _angularVelDeg = spinSign * Math.Max(140.0, Math.Abs(_angularVelDeg) * 0.68);
+
+                    double impactNorm = Math.Clamp(impactVy / (1600.0 * _visualDpiRatio), 0.18, 1.0);
+                    _squashX = 1.0 + 0.36 * impactNorm;
+                    _squashY = 1.0 - 0.34 * impactNorm;
+                    return;
+                }
+
+                // Final settle after progressive diminishing bounces (soft jelly wobble in Dizzy)
                 _anchorY = floorY;
                 _velX = 0;
                 _velY = 0;
                 _visualRotationDeg = 0;
                 _targetRotationDeg = 0;
                 _dizzyTimerSec = 0;
+                _dizzyImpactScale = _floorBounceCount >= 2 ? 0.45 : (_floorBounceCount == 1 ? 0.70 : 1.0);
+                _floorBounceCount = 0;
                 _fallIgnoreHwnd = IntPtr.Zero;
                 _fallIgnoreWindowFloorsUntilSec = 0;
                 State = PetState.Dizzy;
@@ -1543,7 +1788,7 @@ public sealed class PetController
 
         if (t < 0.35)
         {
-            double decay = Math.Exp(-t * 10.5);
+            double decay = Math.Exp(-t * 10.5) * _dizzyImpactScale;
             double wave = Math.Cos(t * 26.0);
             _squashX = 1.0 + 0.38 * decay * wave;
             _squashY = 1.0 - 0.42 * decay * wave;
@@ -1717,6 +1962,11 @@ public sealed class PetController
     {
         double m = deg % 360.0;
         return m < 0 ? m + 360.0 : m;
+    }
+
+    private static double NormalizeSignedAngle(double deg)
+    {
+        return ((deg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
     }
 
     private static double SlewAngle(double currentDeg, double targetDeg, double maxStepDeg)

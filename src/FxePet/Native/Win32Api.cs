@@ -50,6 +50,9 @@ internal static class Win32Api
     public const uint NIF_ICON = 0x00000002;
     public const uint NIF_TIP = 0x00000004;
 
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
+
     public const int WM_APP = 0x8000;
     public const int WM_LBUTTONDBLCLK = 0x0203;
     public const int WM_RBUTTONUP = 0x0205;
@@ -150,6 +153,13 @@ internal static class Win32Api
 
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    public static bool IsLeftMouseButtonDown() => (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+
+    public static bool IsRightMouseButtonDown() => (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
